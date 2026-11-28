@@ -1,0 +1,61 @@
+import asyncio
+import sqlite3
+
+import pytest
+from src.application.observability import Observation
+
+
+def test_control_store_persists_sessions_and_exclusive_event_cursor(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        old = SessionRecord("old", "default", None, "2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z")
+        new = SessionRecord("new", "default", "New", "2026-11-28T00:00:00Z", "2026-11-28T00:00:01Z")
+        assert await store.upsert_session(old) == old
+        assert await store.upsert_session(new) == new
+        first = Observation("submission.accepted", "new", "run", "running", 1, 1)
+        second = Observation("run.advanced", "new", "run", "completed", 2, 2)
+        await store.observe(first)
+        await store.observe(first)
+        (event,) = await store.read_events(run_id="run", after_id=0, limit=10)
+        await store.observe(second)
+        await store.close()
+
+        reopened = SQLiteControlStore(path)
+        await reopened.open()
+        assert await reopened.list_sessions(limit=1) == (new,)
+        assert await reopened.list_sessions(limit=2, before=new.session_id) == (old,)
+        a, b = await asyncio.gather(
+            reopened.read_events(run_id="run", after_id=event.event_id, limit=10),
+            reopened.read_events(run_id="run", after_id=event.event_id, limit=10),
+        )
+        assert a == b
+        assert len(a) == 1 and a[0].status == "completed"
+        assert await reopened.delete_session("old")
+        assert not await reopened.delete_session("old")
+        await reopened.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_rejects_corrupt_rows_without_echoing_them(tmp_path):
+    from src.service.control_store import ControlStoreError, SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        at = "2026-11-28T00:00:00Z"
+        await store.upsert_session(SessionRecord("old", "default", None, at, at))
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE sessions SET updated_at = ?", ("private-corrupt-value",))
+        with pytest.raises(ControlStoreError) as error:
+            await store.list_sessions(limit=1)
+        assert "private-corrupt-value" not in str(error.value)
+        assert str(path) not in str(error.value)
+        await store.close()
+
+    asyncio.run(scenario())

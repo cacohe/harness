@@ -1,0 +1,10 @@
+model = "openai/gpt-4o-mini"
+profile_id = "default"
+host = "127.0.0.1"
+port = 8765
+
+[paths]
+run_db = ".harness-local/harness.db"
+tool_db = ".harness-local/tool-executions.db"
+control_db = ".harness-local/control.db"
+artifact_root = ".harness-local/artifacts"

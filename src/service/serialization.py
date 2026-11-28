@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from src.core.artifacts.contracts import ArtifactRef
+from src.core.execution.events import JsonValue
+from src.core.execution.state import RunState, ToolCallState
+from src.service.control_store import ServiceEvent, SessionRecord
+
+
+def artifact_view(ref: ArtifactRef) -> dict[str, JsonValue]:
+    return {
+        "artifact_id": ref.artifact_id,
+        "media_type": ref.media_type,
+        "size_bytes": ref.size_bytes,
+        "sha256": ref.sha256,
+        "name": ref.name,
+    }
+
+
+def _tool_view(call: ToolCallState) -> dict[str, JsonValue]:
+    approval = call.approval
+    return {
+        "tool_call_id": call.tool_call_id,
+        "name": call.request.name,
+        "requires_approval": call.requires_approval,
+        "approved": approval.approved if approval is not None else None,
+        "settled": call.settled,
+    }
+
+
+def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:
+    if type(limit) is not int or not 1 <= limit <= 1_024:
+        raise ValueError("Invalid run projection limit")
+    step = state.current_step
+    calls = () if step is None else step.tool_calls
+    current = None if step is None else step.tool_call
+    pending = (
+        current.tool_call_id
+        if current is not None
+        and current.approval is not None
+        and current.approval.approved is None
+        else None
+    )
+    failure = state.failure
+    return {
+        "run_id": state.run_id.value,
+        "session_id": state.session_id.value,
+        "submission_id": state.submission_id.value,
+        "status": state.status.value,
+        "terminal": state.status.terminal,
+        "journal_version": state.journal_version,
+        "journal_sequence": state.journal_sequence,
+        "pending_tool_call_id": pending,
+        "tool_calls": [_tool_view(call) for call in calls[:limit]],
+        "final_text": state.final_text,
+        "final_artifacts": [artifact_view(ref) for ref in state.final_artifacts[:limit]],
+        "truncated": max(len(calls), len(state.final_artifacts)) > limit,
+        "failure": None
+        if failure is None
+        else {
+            "code": failure.code.value,
+            "message": failure.message,
+        },
+    }
+
+
+def event_view(event: ServiceEvent) -> dict[str, JsonValue]:
+    return {
+        "event_id": event.event_id,
+        "kind": event.kind,
+        "session_id": event.session_id,
+        "run_id": event.run_id,
+        "status": event.status,
+        "journal_version": event.journal_version,
+        "journal_sequence": event.journal_sequence,
+        "created_at": event.created_at,
+    }
+
+
+def session_view(record: SessionRecord) -> dict[str, JsonValue]:
+    return {
+        "session_id": record.session_id,
+        "profile_id": record.profile_id,
+        "title": record.title,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+    }

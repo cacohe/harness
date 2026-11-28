@@ -6,6 +6,8 @@ __pycache__/
 .mypy_cache/
 .superpowers/
 .tmp-local-tools/
+.harness-local/
+harness.toml
 .coverage
 coverage.xml
 htmlcov/

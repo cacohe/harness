@@ -24,6 +24,8 @@ Harness 不隐式读取环境变量，也不在 Core 中选择模型、数据库
 
 ## 异步 API 与显式组合
 
+Windows 本地服务和 CLI 的安装、配置以及运行方式见 [单机服务指南](docs/local-agent.md)。
+
 ```python
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

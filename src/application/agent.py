@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from src.application.artifact_retention import ArtifactRetentionService
 from src.application.runtime import RuntimeCoordinator
@@ -26,10 +27,20 @@ class AgentSession:
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
 
-    async def submit(self, message: str, submission_id: SubmissionId | None = None) -> RunState:
+    async def submit(
+        self,
+        message: str,
+        submission_id: SubmissionId | None = None,
+        *,
+        on_accept: Callable[[RunState], None] | None = None,
+    ) -> RunState:
         self._ensure_open()
         identifier = self._ids.submission() if submission_id is None else submission_id
-        return await self._runtime.submit(self.session_id, self.profile_id, message, identifier)
+        if on_accept is None:
+            return await self._runtime.submit(self.session_id, self.profile_id, message, identifier)
+        return await self._runtime.submit(
+            self.session_id, self.profile_id, message, identifier, on_accept=on_accept
+        )
 
     async def decide_tool_call(self, run_id: RunId, tool_call_id: str, approved: bool) -> RunState:
         self._ensure_open()

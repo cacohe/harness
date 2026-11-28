@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from src.application.runtime import (
+    ApplicationClosedError,
+    RuntimeBusyError,
+    SessionCapacityError,
+    SessionOwnershipError,
+)
+from src.core.execution.errors import RunErrorCode
+from src.core.execution.state import RunStatus
+from src.core.persistence.journal import JournalError
+from src.service.auth import AuthenticationError, LocalAuthenticator
+from src.service.control_store import ControlStoreError
+from src.service.facade import LocalAgentService, UnknownSessionError
+from src.service.serialization import artifact_view, run_view, session_view
+from src.service.sse import cursor, event_stream
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class _NewSession(_Body):
+    title: str | None = None
+
+
+class _Submission(_Body):
+    submission_id: str
+    message: str
+
+
+class _Approval(_Body):
+    session_id: str
+    submission_id: str
+    approved: bool
+
+
+class _BadRequest(ValueError):
+    pass
+
+
+class _BodyTooLarge(ValueError):
+    pass
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+    return JSONResponse({"error": {"code": code, "message": message}}, status, headers=headers)
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None and content_length.isascii() and content_length.isdecimal():
+        if len(content_length) > 12 or int(content_length) > limit:
+            raise _BodyTooLarge
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > limit:
+            raise _BodyTooLarge
+        data.extend(chunk)
+    return bytes(data)
+
+
+def create_app(
+    service: LocalAgentService,
+    authenticator: LocalAuthenticator,
+    *,
+    max_request_bytes: int,
+    max_list_items: int,
+    event_poll_seconds: float = 0.25,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await service.close()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    async def authorize(request: Request) -> None:
+        authenticator.authorize(request.headers.get("authorization"), request.headers.get("origin"))
+
+    routes = APIRouter(prefix="/v1", dependencies=[Depends(authorize)])
+
+    @app.exception_handler(AuthenticationError)
+    async def auth_error(_request: Request, error: AuthenticationError) -> JSONResponse:
+        if error.origin_rejected:
+            return _error(403, "origin_rejected", "Request origin is not allowed.")
+        return _error(401, "unauthorized", "Local credentials are required.")
+
+    @app.exception_handler(_BodyTooLarge)
+    async def body_limit(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(413, "request_too_large", "Request body exceeds the configured size.")
+
+    @app.exception_handler(ValueError)
+    @app.exception_handler(ValidationError)
+    @app.exception_handler(RequestValidationError)
+    async def bad_input(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(400, "invalid_request", "Request fields are invalid.")
+
+    @app.exception_handler(UnknownSessionError)
+    @app.exception_handler(SessionOwnershipError)
+    async def missing(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(404, "not_found", "Session or run was not found.")
+
+    @app.exception_handler(RuntimeBusyError)
+    @app.exception_handler(SessionCapacityError)
+    @app.exception_handler(ApplicationClosedError)
+    async def unavailable(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(503, "unavailable", "The local service is busy or shutting down.")
+
+    @app.exception_handler(JournalError)
+    async def journal_error(_request: Request, error: JournalError) -> JSONResponse:
+        if error.failure.code is RunErrorCode.JOURNAL_CONFLICT:
+            return _error(409, "run_conflict", "The request conflicts with the current run.")
+        return _error(500, "journal_error", "The run journal could not complete the operation.")
+
+    @app.exception_handler(ControlStoreError)
+    async def store_error(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(500, "store_error", "The control database could not complete the operation.")
+
+    @app.get("/v1/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @routes.post("/sessions", status_code=201)
+    async def create_session(request: Request) -> JSONResponse:
+        raw = await _body(request, max_request_bytes)
+        data = _NewSession.model_validate_json(raw or b"{}")
+        return JSONResponse(session_view(await service.create_session(title=data.title)), 201)
+
+    @routes.get("/sessions")
+    async def list_sessions(limit: int = max_list_items, before: str | None = None) -> JSONResponse:
+        if not 1 <= limit <= max_list_items:
+            raise _BadRequest
+        sessions = await service.list_sessions(limit=limit, before=before)
+        return JSONResponse({"sessions": [session_view(session) for session in sessions]})
+
+    @routes.get("/sessions/{session_id}/run")
+    async def current_run(session_id: str) -> JSONResponse:
+        state = await service.current_run(session_id)
+        return JSONResponse(None if state is None else run_view(state, limit=max_list_items))
+
+    @routes.post("/sessions/{session_id}/messages")
+    async def submit(session_id: str, request: Request) -> JSONResponse:
+        data = _Submission.model_validate_json(await _body(request, max_request_bytes))
+        state = await service.start_submission(session_id, data.message, data.submission_id)
+        return JSONResponse(
+            run_view(state, limit=max_list_items), 200 if state.status.terminal else 202
+        )
+
+    @routes.get("/runs/{run_id}")
+    async def get_run(run_id: str, session_id: str, submission_id: str) -> JSONResponse:
+        state = await service.find_run(session_id, run_id, submission_id)
+        return JSONResponse(run_view(state, limit=max_list_items))
+
+    @routes.get("/runs/{run_id}/events")
+    async def events(
+        request: Request,
+        run_id: str,
+        session_id: str,
+        submission_id: str,
+        after: str | None = None,
+    ) -> StreamingResponse:
+        header = request.headers.get("last-event-id")
+        after_id = cursor(header if header is not None else after)
+        if header is not None and after is not None and cursor(after) != after_id:
+            raise _BadRequest
+        await service.find_run(session_id, run_id, submission_id)
+
+        async def settled() -> bool:
+            if service.submitting(session_id, submission_id):
+                return False
+            state = await service.find_run(session_id, run_id, submission_id)
+            return state.status.terminal or state.status is RunStatus.WAITING_APPROVAL
+
+        return StreamingResponse(
+            event_stream(
+                service.store,
+                run_id,
+                after_id,
+                poll_seconds=event_poll_seconds,
+                is_settled=settled,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @routes.post("/runs/{run_id}/approvals/{tool_call_id}")
+    async def decide(run_id: str, tool_call_id: str, request: Request) -> JSONResponse:
+        data = _Approval.model_validate_json(await _body(request, max_request_bytes))
+        selected = await service.find_run(data.session_id, run_id, data.submission_id)
+        if selected.status is not RunStatus.WAITING_APPROVAL:
+            return _error(409, "run_conflict", "The run is not waiting for approval.")
+        state = await service.decide(data.session_id, run_id, tool_call_id, data.approved)
+        return JSONResponse(run_view(state, limit=max_list_items))
+
+    @routes.post("/runs/{run_id}/cancel")
+    async def cancel(run_id: str, session_id: str, submission_id: str) -> JSONResponse:
+        state = await service.find_run(session_id, run_id, submission_id)
+        if not state.status.terminal:
+            state = await service.cancel(session_id, run_id)
+        return JSONResponse(run_view(state, limit=max_list_items))
+
+    @routes.get("/artifacts/{artifact_id}")
+    async def artifact(
+        artifact_id: str, session_id: str, run_id: str, submission_id: str
+    ) -> JSONResponse:
+        ref = await service.artifact_ref(session_id, run_id, submission_id, artifact_id)
+        return JSONResponse(artifact_view(ref))
+
+    @routes.get("/artifacts/{artifact_id}/content")
+    async def artifact_content(
+        artifact_id: str,
+        session_id: str,
+        run_id: str,
+        submission_id: str,
+        offset: int = 0,
+        limit: int = 65_536,
+    ) -> Response:
+        ref = await service.artifact_ref(session_id, run_id, submission_id, artifact_id)
+        data = await service.read_artifact(ref, offset, limit)
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Content-Disposition": "attachment",
+            },
+        )
+
+    @routes.get("/artifacts/{artifact_id}/download")
+    async def download(
+        artifact_id: str, session_id: str, run_id: str, submission_id: str
+    ) -> StreamingResponse:
+        ref = await service.artifact_ref(session_id, run_id, submission_id, artifact_id)
+        return StreamingResponse(
+            await service.open_artifact(ref),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Length": str(ref.size_bytes),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Content-Disposition": "attachment",
+            },
+        )
+
+    app.include_router(routes)
+    return app

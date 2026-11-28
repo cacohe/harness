@@ -1,0 +1,64 @@
+import httpx
+import pytest
+
+
+def test_anonymous_health_probe_does_not_send_a_bearer_header():
+    from src.cli.client import LocalApiClient
+
+    def respond(request):
+        assert "authorization" not in request.headers
+        return httpx.Response(200, json={"status": "ok"})
+
+    with LocalApiClient(8765, None, transport=httpx.MockTransport(respond)) as client:
+        assert client.request("GET", "/v1/health") == {"status": "ok"}
+
+
+def test_client_preserves_api_error_and_authenticates():
+    from src.cli.client import ApiError, LocalApiClient
+
+    def respond(request):
+        assert request.url.host == "127.0.0.1"
+        assert request.headers["authorization"] == "Bearer test-token"
+        return httpx.Response(
+            409, json={"error": {"code": "run_conflict", "message": "Current run is busy."}}
+        )
+
+    with LocalApiClient(8765, "test-token", transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ApiError) as error:
+            client.submit("session", "hello", "submission")
+        assert (error.value.status, error.value.code) == (409, "run_conflict")
+        assert "test-token" not in str(error.value)
+
+
+def test_cli_help_exposes_session_and_server_commands():
+    from src.cli.main import app
+    from typer.testing import CliRunner
+
+    result = CliRunner().invoke(app, ["--help"])
+    assert result.exit_code == 0
+    for command in ("serve", "chat", "session", "approve", "deny", "cancel", "doctor"):
+        assert command in result.output
+
+
+def test_sse_reconnect_uses_last_delivered_cursor():
+    from src.cli.client import LocalApiClient
+
+    cursors = []
+
+    class Interrupted(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'id: 1\nevent: run.advanced\ndata: {"event_id":1}\n\n'
+            raise httpx.ReadError("interrupted")
+
+    def respond(request):
+        cursors.append(request.headers["last-event-id"])
+        if len(cursors) == 1:
+            return httpx.Response(200, stream=Interrupted())
+        return httpx.Response(200, content=b'id: 2\nevent: run.advanced\ndata: {"event_id":2}\n\n')
+
+    with LocalApiClient(8765, "test-token", transport=httpx.MockTransport(respond)) as client:
+        assert list(client.events("session", "run", "submission")) == [
+            {"event_id": 1},
+            {"event_id": 2},
+        ]
+    assert cursors == ["0", "1"]

@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import math
 from collections import deque
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Protocol, TypeVar
@@ -242,6 +242,8 @@ class RuntimeCoordinator:
         profile_id: ProfileId,
         message: str,
         submission_id: SubmissionId,
+        *,
+        on_accept: Callable[[RunState], None] | None = None,
     ) -> RunState:
         session_id, profile_id, submission_id = _validate_submit(
             session_id, profile_id, message, submission_id
@@ -256,6 +258,8 @@ class RuntimeCoordinator:
                 state = await self._accepted_head(accepted)
                 if accepted.committed:
                     await self._observe("submission.accepted", state)
+                if on_accept is not None:
+                    on_accept(state)
                 async with self._active_run(slot, state.run_id):
                     return await self._drive(state, message)
 

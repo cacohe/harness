@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator, Awaitable, Callable
+
+from src.service.control_store import SQLiteControlStore
+from src.service.serialization import event_view
+
+
+def cursor(value: str | None) -> int:
+    if value is None:
+        return 0
+    if len(value) > 19 or not value.isascii() or not value.isdecimal():
+        raise ValueError("Invalid event cursor")
+    result = int(value)
+    if result > (1 << 63) - 1:
+        raise ValueError("Invalid event cursor")
+    return result
+
+
+async def event_stream(
+    store: SQLiteControlStore,
+    run_id: str,
+    after_id: int,
+    *,
+    poll_seconds: float,
+    is_settled: Callable[[], Awaitable[bool]],
+) -> AsyncIterator[bytes]:
+    loop = asyncio.get_running_loop()
+    heartbeat = loop.time() + 15
+    while True:
+        events = await store.read_events(run_id=run_id, after_id=after_id, limit=128)
+        for event in events:
+            data = json.dumps(event_view(event), ensure_ascii=True, separators=(",", ":"))
+            after_id = event.event_id
+            yield f"id: {after_id}\nevent: {event.kind}\ndata: {data}\n\n".encode("ascii")
+        if events:
+            heartbeat = loop.time() + 15
+            continue
+        if await is_settled():
+            # An observer may have finished between the empty read and the settled check.
+            if not await store.read_events(run_id=run_id, after_id=after_id, limit=1):
+                return
+            continue
+        if loop.time() >= heartbeat:
+            yield b": heartbeat\n\n"
+            heartbeat = loop.time() + 15
+        await asyncio.sleep(poll_seconds)

@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import replace
+
+from src.application.agent import Agent, AgentSession
+from src.application.runtime import RuntimeBusyError
+from src.core.artifacts.contracts import ArtifactRef, ArtifactRepository
+from src.core.artifacts.lifecycle import ArtifactOwnershipStore
+from src.core.execution.errors import RunErrorCode
+from src.core.execution.state import RunState
+from src.core.ids import Clock, IdGenerator, ProfileId, RunId, SessionId, SubmissionId
+from src.core.persistence.journal import JournalError, RunJournal
+from src.service.control_store import SessionRecord, SQLiteControlStore
+
+
+class UnknownSessionError(LookupError):
+    """The requested session does not belong to the local profile."""
+
+
+class LocalAgentService:
+    def __init__(
+        self,
+        agent: Agent,
+        store: SQLiteControlStore,
+        journal: RunJournal,
+        ids: IdGenerator,
+        clock: Clock,
+        repository: ArtifactRepository,
+        ownership: ArtifactOwnershipStore,
+    ) -> None:
+        self._agent = agent
+        self.store = store
+        self._journal = journal
+        self._ids = ids
+        self._clock = clock
+        self._repository = repository
+        self._ownership = ownership
+        self._sessions: dict[str, tuple[AgentSession, int]] = {}
+        self._lock = asyncio.Lock()
+        self._jobs: dict[
+            tuple[str, str], tuple[str, asyncio.Future[RunState], asyncio.Task[None]]
+        ] = {}
+        self._closing = False
+
+    def _now(self) -> str:
+        return self._clock.now().isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    async def _owned(self, session_id: str) -> SessionRecord:
+        session = await self.store.get_session(session_id)
+        if session is None or session.profile_id != self._agent.profile_id.value:
+            raise UnknownSessionError
+        return session
+
+    @asynccontextmanager
+    async def _handle(self, record: SessionRecord) -> AsyncIterator[AgentSession]:
+        key = record.session_id
+        async with self._lock:
+            active = self._sessions.get(key)
+            if active is None:
+                handle = await self._agent.open_session(
+                    SessionId(key), profile_id=ProfileId(record.profile_id)
+                )
+                count = 0
+            else:
+                handle, count = active
+            self._sessions[key] = (handle, count + 1)
+        try:
+            yield handle
+        finally:
+            async with self._lock:
+                _, count = self._sessions[key]
+                if count == 1:
+                    try:
+                        await handle.close()
+                    finally:
+                        self._sessions.pop(key)
+                else:
+                    self._sessions[key] = (handle, count - 1)
+
+    async def create_session(self, *, title: str | None = None) -> SessionRecord:
+        identifier = self._ids.session()
+        at = self._now()
+        record = SessionRecord(identifier.value, self._agent.profile_id.value, title, at, at)
+        handle = await self._agent.open_session(identifier)
+        try:
+            return await self.store.upsert_session(record)
+        finally:
+            await handle.close()
+
+    async def list_sessions(
+        self, *, limit: int, before: str | None = None
+    ) -> tuple[SessionRecord, ...]:
+        return await self.store.list_sessions(
+            limit=limit, before=before, profile_id=self._agent.profile_id.value
+        )
+
+    async def submit(
+        self,
+        session_id: str,
+        message: str,
+        submission_id: str,
+        *,
+        on_accept: Callable[[RunState], None] | None = None,
+    ) -> RunState:
+        record = await self._owned(session_id)
+        async with self._handle(record) as handle:
+            state = await handle.submit(message, SubmissionId(submission_id), on_accept=on_accept)
+        await self.store.upsert_session(
+            replace(record, updated_at=max(record.updated_at, self._now()))
+        )
+        return state
+
+    async def start_submission(self, session_id: str, message: str, submission_id: str) -> RunState:
+        key = (session_id, submission_id)
+        if self._closing:
+            raise RuntimeBusyError
+        existing = self._jobs.get(key)
+        if existing is not None:
+            original, accepted, _ = existing
+            if original != message:
+                raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+            return await asyncio.shield(accepted)
+        if len(self._jobs) >= 128:
+            raise RuntimeBusyError
+        accepted = asyncio.get_running_loop().create_future()
+
+        async def drive() -> None:
+            try:
+                await self.submit(session_id, message, submission_id, on_accept=accepted.set_result)
+            except asyncio.CancelledError:
+                if not accepted.done():
+                    accepted.cancel()
+                raise
+            except Exception as error:
+                if not accepted.done():
+                    accepted.set_exception(error)
+                    accepted.exception()
+            finally:
+                self._jobs.pop(key, None)
+
+        task = asyncio.create_task(drive())
+        self._jobs[key] = (message, accepted, task)
+        return await asyncio.shield(accepted)
+
+    async def find_run(self, session_id: str, run_id: str, submission_id: str) -> RunState:
+        record = await self._owned(session_id)
+        async with self._handle(record):
+            state = await self._journal.find_run_state(
+                SessionId(session_id), RunId(run_id), SubmissionId(submission_id)
+            )
+        if state is None:
+            raise UnknownSessionError
+        return state
+
+    def submitting(self, session_id: str, submission_id: str) -> bool:
+        return (session_id, submission_id) in self._jobs
+
+    async def artifact_ref(
+        self, session_id: str, run_id: str, submission_id: str, artifact_id: str
+    ) -> ArtifactRef:
+        state = await self.find_run(session_id, run_id, submission_id)
+        facts = await self._ownership.load_artifact_attachments(state.session_id, state.run_id)
+        for fact in facts:
+            if fact.artifact.artifact_id == artifact_id:
+                return fact.artifact
+        raise UnknownSessionError
+
+    async def read_artifact(self, ref: ArtifactRef, offset: int, limit: int) -> bytes:
+        if not 0 <= offset <= ref.size_bytes or not 1 <= limit <= 65_536:
+            raise ValueError("Invalid Artifact byte range")
+        result = bytearray()
+        position = 0
+        end = min(offset + limit, ref.size_bytes)
+        async for chunk in await self.open_artifact(ref):
+            next_position = position + len(chunk)
+            if next_position > offset and position < end:
+                result.extend(chunk[max(0, offset - position) : end - position])
+            position = next_position
+        return bytes(result)
+
+    async def open_artifact(self, ref: ArtifactRef) -> AsyncIterator[bytes]:
+        if await self._repository.stat(ref.artifact_id) != ref:
+            raise UnknownSessionError
+        return self._repository.open(ref.artifact_id)
+
+    async def current_run(self, session_id: str) -> RunState | None:
+        record = await self._owned(session_id)
+        async with self._handle(record):
+            return (await self._journal.load_head(SessionId(session_id))).state
+
+    async def decide(
+        self, session_id: str, run_id: str, tool_call_id: str, approved: bool
+    ) -> RunState:
+        async with self._handle(await self._owned(session_id)) as handle:
+            return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+
+    async def cancel(self, session_id: str, run_id: str) -> RunState:
+        async with self._handle(await self._owned(session_id)) as handle:
+            return await handle.cancel(RunId(run_id))
+
+    async def close(self) -> None:
+        self._closing = True
+        jobs = tuple(job[2] for job in self._jobs.values())
+        try:
+            await self._agent.close()
+        finally:
+            await asyncio.gather(*jobs, return_exceptions=True)
+            await self.store.close()

@@ -352,10 +352,10 @@ def test_core_gate_rejects_concrete_and_legacy_dependencies(tmp_path: Path, stat
     assert _core_violations(tmp_path)
 
 
-def test_uv_manages_a_non_packaged_project():
+def test_uv_manages_the_local_agent_entry_point():
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config["tool"]["uv"]["package"] is False
-    assert "build-system" not in config
+    assert config["project"]["scripts"]["harness"] == "src.cli.main:main"
+    assert config["build-system"]["build-backend"] == "setuptools.build_meta"
     assert "dev" in config["dependency-groups"]
 
 
