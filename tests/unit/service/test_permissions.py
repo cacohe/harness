@@ -1,0 +1,240 @@
+import asyncio
+import sqlite3
+from contextlib import closing
+
+from src.core.ids import ProfileId, RunId, SessionId
+from src.core.tools.policy import PolicyEffect, ToolPolicyInput
+from src.service.control_store import SQLiteControlStore
+from src.service.permissions import (
+    OperationClass,
+    PermissionLifetime,
+    PermissionRule,
+    PersistentPermissionPolicy,
+    PolicyTarget,
+)
+
+AT = "2026-11-28T00:00:00Z"
+
+
+def target(*, resource=None, command_family=None):
+    return PolicyTarget(
+        "run_command" if command_family else "file_read",
+        OperationClass.COMMAND if command_family else OperationClass.READ,
+        "workspace",
+        resource=resource,
+        command_family=command_family,
+    )
+
+
+def rule(
+    identifier,
+    effect,
+    *,
+    profile="profile",
+    lifetime=PermissionLifetime.ALWAYS,
+    session_id=None,
+    selected=None,
+    created_at=AT,
+):
+    return PermissionRule(
+        identifier,
+        profile,
+        effect,
+        lifetime,
+        selected or target(resource="notes/today.md"),
+        created_at,
+        session_id=session_id,
+    )
+
+
+def test_rule_resolution_is_profile_scoped_and_deny_overrides_allow(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        selected = target(resource="notes/today.md")
+        await store.add_rule(rule("allow", PolicyEffect.ALLOW, selected=selected))
+        await store.add_rule(
+            rule("other-profile", PolicyEffect.DENY, profile="other", selected=selected)
+        )
+        assert (await store.resolve_rule("profile", "session", selected)).rule_id == "allow"
+        await store.add_rule(rule("deny", PolicyEffect.DENY, selected=selected))
+        assert (await store.resolve_rule("profile", "session", selected)).rule_id == "deny"
+        assert [item.rule_id for item in await store.list_rules("profile", limit=10)] == [
+            "deny",
+            "allow",
+        ]
+        assert [item.rule_id for item in await store.list_rules("other", limit=10)] == [
+            "other-profile"
+        ]
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_newest_equally_specific_rule_wins_and_cursor_is_exclusive(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        selected = target(resource="notes/today.md")
+        await store.add_rule(
+            rule("old", PolicyEffect.ALLOW, selected=selected, created_at="2026-11-28T00:00:00Z")
+        )
+        await store.add_rule(
+            rule("new", PolicyEffect.ALLOW, selected=selected, created_at="2026-11-28T00:00:01Z")
+        )
+        assert (await store.resolve_rule("profile", "session", selected)).rule_id == "new"
+        (first,) = await store.list_rules("profile", limit=1)
+        assert first.rule_id == "new"
+        assert [
+            item.rule_id
+            for item in await store.list_rules("profile", limit=10, before=first.rule_id)
+        ] == ["old"]
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_once_rule_is_consumed_atomically_and_session_rule_is_isolated(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        selected = target(resource="notes/today.md")
+        await store.add_rule(
+            rule(
+                "once",
+                PolicyEffect.ALLOW,
+                lifetime=PermissionLifetime.ONCE,
+                session_id="session",
+                selected=selected,
+            )
+        )
+        resolved = await asyncio.gather(
+            store.resolve_rule("profile", "session", selected),
+            store.resolve_rule("profile", "session", selected),
+        )
+        assert sum(item is not None for item in resolved) == 1
+        await store.add_rule(
+            rule(
+                "session-only",
+                PolicyEffect.ALLOW,
+                lifetime=PermissionLifetime.SESSION,
+                session_id="session",
+                selected=selected,
+            )
+        )
+        assert await store.resolve_rule("profile", "different", selected) is None
+        assert (await store.resolve_rule("profile", "session", selected)).rule_id == "session-only"
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_revoke_is_profile_scoped_and_stops_matching(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        selected = target(resource="notes/today.md")
+        await store.add_rule(rule("rule", PolicyEffect.ALLOW, selected=selected))
+        assert not await store.revoke_rule("rule", "other")
+        assert await store.revoke_rule("rule", "profile")
+        assert not await store.revoke_rule("rule", "profile")
+        assert await store.resolve_rule("profile", "session", selected) is None
+        assert await store.list_rules("profile", limit=10) == ()
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_policy_redacts_arguments_paths_content_and_environment_from_audit(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        policy = PersistentPermissionPolicy(store)
+        secret = "token-super-secret"
+        decision = await policy.decide(
+            ToolPolicyInput(
+                ProfileId("profile"),
+                SessionId("session"),
+                RunId("run"),
+                "call",
+                "run_command",
+                '{"argv":["python","-c","print(\\"' + secret + '\\")"],'
+                '"cwd":"private/project","env":{"API_TOKEN":"' + secret + '"}}',
+                "command",
+                "workspace",
+            )
+        )
+        assert decision.effect is PolicyEffect.ASK
+        (audit,) = await store.list_audit("profile", limit=10)
+        rendered = repr(audit)
+        assert audit.operation is OperationClass.COMMAND
+        assert audit.command_family == "python"
+        assert secret not in rendered
+        assert "private/project" not in rendered
+        assert "API_TOKEN" not in rendered
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_policy_defaults_reads_to_allow_and_malformed_or_unclassified_calls_to_deny(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        policy = PersistentPermissionPolicy(store)
+
+        def supplied(name, arguments):
+            return ToolPolicyInput(
+                ProfileId("profile"),
+                SessionId("session"),
+                RunId("run"),
+                name + "-call",
+                name,
+                arguments,
+                "read",
+                "workspace",
+            )
+
+        assert (
+            await policy.decide(supplied("file_read", '{"path":"notes/a.md"}'))
+        ).effect is PolicyEffect.ALLOW
+        assert (
+            await policy.decide(supplied("file_read", '{"path":"../secret"}'))
+        ).effect is PolicyEffect.DENY
+        assert (await policy.decide(supplied("custom_tool", "{}"))).effect is PolicyEffect.DENY
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_corrupt_rule_fails_closed_without_echoing_private_values(tmp_path):
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        selected = target(resource="notes/today.md")
+        await store.add_rule(rule("rule", PolicyEffect.ALLOW, selected=selected))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("PRAGMA ignore_check_constraints = ON")
+            db.execute(
+                "UPDATE permission_rules SET resource = ? WHERE rule_id = ?",
+                ("../private-corrupt-value", "rule"),
+            )
+        policy = PersistentPermissionPolicy(store)
+        decision = await policy.decide(
+            ToolPolicyInput(
+                ProfileId("profile"),
+                SessionId("session"),
+                RunId("run"),
+                "call",
+                "file_read",
+                '{"path":"notes/today.md"}',
+                "read",
+                "workspace",
+            )
+        )
+        assert decision.effect is PolicyEffect.DENY
+        assert "private-corrupt-value" not in repr(await store.list_audit("profile", limit=10))
+        await store.close()
+
+    asyncio.run(scenario())

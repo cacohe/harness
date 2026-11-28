@@ -7,16 +7,34 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from src.application.observability import Observation
+from src.core.execution.commands import _check_child_id
 from src.core.ids import ProfileId, RunId, SessionId
+from src.core.tools.policy import PolicyEffect
+from src.service.permissions import (
+    OperationClass,
+    PermissionAudit,
+    PermissionLifetime,
+    PermissionRule,
+    PolicyTarget,
+)
 
 _T = TypeVar("_T")
 _MAX_ID = (1 << 63) - 1
+_MAX_PERMISSION_RULES = 10_000
 _SESSION_COLUMNS = "session_id, profile_id, title, created_at, updated_at"
 _EVENT_COLUMNS = (
     "event_id, kind, session_id, run_id, status, journal_version, journal_sequence, created_at"
+)
+_RULE_COLUMNS = (
+    "rule_id, profile_id, effect, lifetime, session_id, tool_name, operation, "
+    "workspace_id, resource, command_family, created_at"
+)
+_AUDIT_COLUMNS = (
+    "audit_id, profile_id, session_id, run_id, tool_call_id, effect, operation, "
+    "tool_name, workspace_id, rule_id, resource_name, command_family, category, created_at"
 )
 
 
@@ -139,12 +157,16 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2):
+            elif version not in (1, 2, 3):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
+            if version < 3:
+                db.executescript(_PERMISSION_SCHEMA)
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
+            db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
+            db.execute(f"SELECT {_AUDIT_COLUMNS} FROM permission_audit LIMIT 0")
 
         async with self._lock:
             if not self._opened:
@@ -309,6 +331,252 @@ class SQLiteControlStore:
 
         return await self._run(read)
 
+    async def add_rule(self, rule: PermissionRule) -> PermissionRule:
+        if type(rule) is not PermissionRule:
+            raise ValueError("Invalid permission rule")
+
+        def write(db: sqlite3.Connection) -> PermissionRule:
+            row = db.execute(
+                f"""INSERT INTO permission_rules ({_RULE_COLUMNS}, revoked_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                RETURNING {_RULE_COLUMNS}""",
+                _rule_values(rule),
+            ).fetchone()
+            if row is None:
+                raise ControlStoreError
+            return _permission_rule(row)
+
+        return await self._run(write)
+
+    async def list_rules(
+        self, profile_id: str, *, limit: int, before: str | None = None
+    ) -> tuple[PermissionRule, ...]:
+        ProfileId(profile_id)
+        _limit(limit)
+        if before is not None:
+            _opaque(before)
+
+        def read(db: sqlite3.Connection) -> tuple[PermissionRule, ...]:
+            cursor = ""
+            values: list[str | int] = [profile_id]
+            if before is not None:
+                cursor = """AND (created_at, rule_id) < (
+                    SELECT created_at, rule_id FROM permission_rules
+                    WHERE rule_id = ? AND profile_id = ? AND revoked_at IS NULL
+                )"""
+                values.extend((before, profile_id))
+            rows = db.execute(
+                f"""SELECT {_RULE_COLUMNS} FROM permission_rules
+                WHERE profile_id = ? AND revoked_at IS NULL {cursor}
+                ORDER BY created_at DESC, rule_id DESC LIMIT ?""",
+                (*values, limit),
+            )
+            return tuple(_permission_rule(row) for row in rows)
+
+        return await self._run(read)
+
+    async def revoke_rule(self, rule_id: str, profile_id: str) -> bool:
+        _opaque(rule_id)
+        ProfileId(profile_id)
+        return await self._run(
+            lambda db: (
+                db.execute(
+                    """UPDATE permission_rules SET revoked_at = ?
+                WHERE rule_id = ? AND profile_id = ? AND revoked_at IS NULL""",
+                    (timestamp(), rule_id, profile_id),
+                ).rowcount
+                == 1
+            )
+        )
+
+    async def match_rules(
+        self, profile_id: str, session_id: str, target: PolicyTarget
+    ) -> tuple[PermissionRule, ...]:
+        ProfileId(profile_id)
+        SessionId(session_id)
+        if type(target) is not PolicyTarget:
+            raise ValueError("Invalid policy target")
+
+        def read(db: sqlite3.Connection) -> tuple[PermissionRule, ...]:
+            return _matching_rules(db, profile_id, session_id, target)
+
+        return await self._run(read)
+
+    async def resolve_rule(
+        self, profile_id: str, session_id: str, target: PolicyTarget
+    ) -> PermissionRule | None:
+        ProfileId(profile_id)
+        SessionId(session_id)
+        if type(target) is not PolicyTarget:
+            raise ValueError("Invalid policy target")
+
+        def resolve(db: sqlite3.Connection) -> PermissionRule | None:
+            db.execute("BEGIN IMMEDIATE")
+            matches = _matching_rules(db, profile_id, session_id, target)
+            if not matches:
+                return None
+            selected = matches[0]
+            if selected.lifetime is PermissionLifetime.ONCE:
+                changed = db.execute(
+                    """UPDATE permission_rules SET revoked_at = ?
+                    WHERE rule_id = ? AND revoked_at IS NULL""",
+                    (timestamp(), selected.rule_id),
+                ).rowcount
+                if changed != 1:
+                    raise ControlStoreError
+            return selected
+
+        return await self._run(resolve)
+
+    async def append_audit(self, audit: PermissionAudit) -> None:
+        if type(audit) is not PermissionAudit:
+            raise ValueError("Invalid permission audit")
+
+        def write(db: sqlite3.Connection) -> None:
+            db.execute(
+                f"""INSERT INTO permission_audit ({_AUDIT_COLUMNS})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                _audit_values(audit),
+            )
+
+        await self._run(write)
+
+    async def list_audit(
+        self, profile_id: str, *, limit: int, before: str | None = None
+    ) -> tuple[PermissionAudit, ...]:
+        ProfileId(profile_id)
+        _limit(limit)
+        if before is not None:
+            _opaque(before)
+
+        def read(db: sqlite3.Connection) -> tuple[PermissionAudit, ...]:
+            cursor = ""
+            values: list[str | int] = [profile_id]
+            if before is not None:
+                cursor = """AND (created_at, audit_id) < (
+                    SELECT created_at, audit_id FROM permission_audit
+                    WHERE audit_id = ? AND profile_id = ?
+                )"""
+                values.extend((before, profile_id))
+            rows = db.execute(
+                f"""SELECT {_AUDIT_COLUMNS} FROM permission_audit
+                WHERE profile_id = ? {cursor}
+                ORDER BY created_at DESC, audit_id DESC LIMIT ?""",
+                (*values, limit),
+            )
+            return tuple(_permission_audit(row) for row in rows)
+
+        return await self._run(read)
+
+
+def _opaque(value: str) -> None:
+    try:
+        _check_child_id(value)
+    except Exception:
+        raise ValueError("Invalid opaque ID") from None
+
+
+def _rule_values(rule: PermissionRule) -> tuple[object, ...]:
+    target = rule.target
+    return (
+        rule.rule_id,
+        rule.profile_id,
+        rule.effect.value,
+        rule.lifetime.value,
+        rule.session_id,
+        target.tool_name,
+        target.operation.value,
+        target.workspace_id,
+        target.resource,
+        target.command_family,
+        rule.created_at,
+    )
+
+
+def _permission_rule(row: tuple[Any, ...]) -> PermissionRule:
+    try:
+        target = PolicyTarget(
+            row[5],
+            OperationClass(row[6]),
+            row[7],
+            resource=row[8],
+            command_family=row[9],
+        )
+        return PermissionRule(
+            row[0],
+            row[1],
+            PolicyEffect(row[2]),
+            PermissionLifetime(row[3]),
+            target,
+            row[10],
+            session_id=row[4],
+        )
+    except (IndexError, TypeError, ValueError):
+        raise ControlStoreError from None
+
+
+def _matching_rules(
+    db: sqlite3.Connection, profile_id: str, session_id: str, target: PolicyTarget
+) -> tuple[PermissionRule, ...]:
+    rows = tuple(
+        db.execute(
+            f"""SELECT {_RULE_COLUMNS} FROM permission_rules
+            WHERE profile_id = ? AND revoked_at IS NULL
+            ORDER BY CASE effect WHEN 'deny' THEN 0 ELSE 1 END,
+                created_at DESC, rule_id DESC LIMIT ?""",
+            (profile_id, _MAX_PERMISSION_RULES + 1),
+        )
+    )
+    if len(rows) > _MAX_PERMISSION_RULES:
+        raise ControlStoreError
+    rules = tuple(_permission_rule(row) for row in rows)
+    return tuple(
+        rule
+        for rule in rules
+        if (rule.session_id is None or rule.session_id == session_id) and rule.target == target
+    )
+
+
+def _audit_values(audit: PermissionAudit) -> tuple[object, ...]:
+    return (
+        audit.audit_id,
+        audit.profile_id,
+        audit.session_id,
+        audit.run_id,
+        audit.tool_call_id,
+        audit.effect.value,
+        audit.operation.value,
+        audit.tool_name,
+        audit.workspace_id,
+        audit.rule_id,
+        audit.resource_name,
+        audit.command_family,
+        audit.category,
+        audit.created_at,
+    )
+
+
+def _permission_audit(row: tuple[Any, ...]) -> PermissionAudit:
+    try:
+        return PermissionAudit(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            PolicyEffect(row[5]),
+            OperationClass(row[6]),
+            row[7],
+            row[8],
+            row[13],
+            rule_id=row[9],
+            resource_name=row[10],
+            command_family=row[11],
+            category=row[12],
+        )
+    except (IndexError, TypeError, ValueError):
+        raise ControlStoreError from None
+
 
 _SCHEMA = """
 BEGIN IMMEDIATE;
@@ -342,5 +610,52 @@ CREATE TABLE archived_sessions (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE
 );
 PRAGMA user_version = 2;
+COMMIT;
+"""
+
+_PERMISSION_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE permission_rules (
+    rule_id TEXT PRIMARY KEY NOT NULL,
+    profile_id TEXT NOT NULL,
+    effect TEXT NOT NULL CHECK(effect IN ('allow', 'deny')),
+    lifetime TEXT NOT NULL CHECK(lifetime IN ('once', 'session', 'always')),
+    session_id TEXT,
+    tool_name TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK(operation IN ('read', 'write', 'command', 'unclassified')),
+    workspace_id TEXT NOT NULL,
+    resource TEXT,
+    command_family TEXT,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    CHECK((lifetime = 'always' AND session_id IS NULL)
+        OR (lifetime != 'always' AND session_id IS NOT NULL))
+);
+CREATE INDEX permission_rules_match ON permission_rules(
+    profile_id, tool_name, operation, workspace_id, resource, command_family, revoked_at
+);
+CREATE INDEX permission_rules_order ON permission_rules(
+    profile_id, created_at DESC, rule_id DESC
+);
+CREATE TABLE permission_audit (
+    audit_id TEXT PRIMARY KEY NOT NULL,
+    profile_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    effect TEXT NOT NULL CHECK(effect IN ('allow', 'ask', 'deny')),
+    operation TEXT NOT NULL CHECK(operation IN ('read', 'write', 'command', 'unclassified')),
+    tool_name TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    rule_id TEXT,
+    resource_name TEXT,
+    command_family TEXT,
+    category TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX permission_audit_order ON permission_audit(
+    profile_id, created_at DESC, audit_id DESC
+);
+PRAGMA user_version = 3;
 COMMIT;
 """

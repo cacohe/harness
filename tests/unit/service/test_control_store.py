@@ -18,6 +18,8 @@ def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path)
         await store.upsert_session(record)
         await store.close()
         with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE permission_audit")
+            db.execute("DROP TABLE permission_rules")
             db.execute("DROP TABLE archived_sessions")
             db.execute("PRAGMA user_version = 1")
         await store.open()
@@ -88,6 +90,33 @@ def test_control_store_rejects_corrupt_rows_without_echoing_them(tmp_path):
             await store.list_sessions(limit=1)
         assert "private-corrupt-value" not in str(error.value)
         assert str(path) not in str(error.value)
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
+    from src.service.control_store import SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE permission_audit")
+            db.execute("DROP TABLE permission_rules")
+            db.execute("PRAGMA user_version = 2")
+
+        await store.open()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (3,)
+            assert db.execute(
+                "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
+            ).fetchone() == ("permission_rules",)
+            assert db.execute(
+                "SELECT name FROM sqlite_master WHERE name = 'permission_audit'"
+            ).fetchone() == ("permission_audit",)
         await store.close()
 
     asyncio.run(scenario())
