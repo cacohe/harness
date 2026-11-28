@@ -36,7 +36,7 @@ def test_cli_help_exposes_session_and_server_commands():
 
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
-    for command in ("serve", "chat", "session", "approve", "deny", "cancel", "doctor"):
+    for command in ("serve", "chat", "session", "task", "approve", "deny", "cancel", "doctor"):
         assert command in result.output
 
 

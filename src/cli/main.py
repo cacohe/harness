@@ -23,6 +23,8 @@ from src.service.instance_lock import SingleInstanceLock
 app = typer.Typer(no_args_is_help=True)
 sessions = typer.Typer(no_args_is_help=True)
 app.add_typer(sessions, name="session")
+tasks = typer.Typer(no_args_is_help=True)
+app.add_typer(tasks, name="task")
 artifacts = typer.Typer(no_args_is_help=True)
 app.add_typer(artifacts, name="artifact")
 console = Console(highlight=False)
@@ -231,10 +233,26 @@ def chat(ctx: typer.Context, session: str | None = None, message: str | None = N
 
 
 @sessions.command("list")
-def list_sessions(ctx: typer.Context) -> None:
+def list_sessions(ctx: typer.Context, archived: bool = False) -> None:
     """List stored sessions."""
     with _client(ctx) as client:
-        _show(ctx, client.list_sessions())
+        _show(ctx, client.list_sessions(archived=archived))
+
+
+@sessions.command("archive")
+def archive_session(ctx: typer.Context, session_id: str) -> None:
+    """Hide an idle session while retaining its history."""
+    with _client(ctx) as client:
+        client.set_session_archived(session_id, archived=True)
+        _show(ctx, {"session_id": session_id, "archived": True})
+
+
+@sessions.command("restore")
+def restore_session(ctx: typer.Context, session_id: str) -> None:
+    """Restore a session to the active list."""
+    with _client(ctx) as client:
+        client.set_session_archived(session_id, archived=False)
+        _show(ctx, {"session_id": session_id, "archived": False})
 
 
 @sessions.command("resume")
@@ -261,10 +279,25 @@ def deny(ctx: typer.Context, session_id: str, run_id: str, submission_id: str, c
 
 
 @app.command()
+@tasks.command()
 def cancel(ctx: typer.Context, session_id: str, run_id: str, submission_id: str) -> None:
     """Cancel the specified run."""
     with _client(ctx) as client:
         _show(ctx, client.cancel(session_id, run_id, submission_id))
+
+
+@tasks.command("list")
+def list_tasks(ctx: typer.Context, before: str | None = None, limit: int | None = None) -> None:
+    """List the latest saved run of each session on this page."""
+    with _client(ctx) as client:
+        _show(ctx, client.list_tasks(before=before, limit=limit))
+
+
+@tasks.command("show")
+def show_task(ctx: typer.Context, session_id: str, run_id: str, submission_id: str) -> None:
+    """Inspect a saved run."""
+    with _client(ctx) as client:
+        _show(ctx, client.run(session_id, run_id, submission_id))
 
 
 @artifacts.command("show")

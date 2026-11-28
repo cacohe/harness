@@ -1,7 +1,9 @@
 import asyncio
 
+import pytest
 from httpx import ASGITransport, AsyncClient
 from src.core.context.model import ModelResponse
+from src.core.persistence.journal import JournalError
 from src.service.auth import LocalAuthenticator, MemoryTokenStore
 from src.service.composition import ServiceDependencies, create_local_service
 from src.service.config import LocalServiceConfig, ServicePaths
@@ -32,6 +34,8 @@ def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
             state = await service.start_submission(session.session_id, "test", "submission")
             await asyncio.wait_for(started.wait(), 5)
             assert not state.status.terminal
+            with pytest.raises(JournalError):
+                await service.set_session_archived(session.session_id, archived=True)
             waiter = asyncio.create_task(
                 service.start_submission(session.session_id, "test", "submission")
             )
@@ -122,6 +126,30 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 )
                 assert "id:" not in replay.text
                 finished = await client.get(f"/v1/runs/{run}", params=params)
+                empty_session = (await client.post("/v1/sessions", json={})).json()["session_id"]
+                recent = await client.get("/v1/tasks", params={"limit": 2})
+                assert recent.status_code == 200
+                assert recent.json() == {
+                    "tasks": [
+                        {
+                            "session_id": session,
+                            "run_id": run,
+                            "submission_id": "replay",
+                            "status": "completed",
+                        }
+                    ],
+                    "next_cursor": None,
+                }
+                assert empty_session != session
+                first_page = (await client.get("/v1/tasks", params={"limit": 1})).json()
+                second_page = (
+                    await client.get(
+                        "/v1/tasks", params={"limit": 1, "before": first_page["next_cursor"]}
+                    )
+                ).json()
+                assert first_page["tasks"] + second_page["tasks"] == recent.json()["tasks"]
+                assert second_page["next_cursor"] is None
+                assert (await client.get("/v1/tasks", params={"limit": 129})).status_code == 400
                 artifact_id = finished.json()["final_artifacts"][0]["artifact_id"]
                 artifact = await client.get(
                     f"/v1/artifacts/{artifact_id}", params={**params, "run_id": run}
@@ -141,6 +169,15 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                     f"/v1/artifacts/{artifact_id}", params={**params, "run_id": "unknown"}
                 )
                 assert missing.status_code == 404
+                archived = await client.post(f"/v1/sessions/{session}/archive")
+                assert archived.status_code == 204
+                assert (await client.get(f"/v1/runs/{run}", params=params)).status_code == 404
+                assert (await client.get("/v1/tasks")).json()["tasks"] == []
+                archived_sessions = (await client.get("/v1/sessions?archived=true")).json()
+                assert [item["session_id"] for item in archived_sessions["sessions"]] == [session]
+                restored = await client.post(f"/v1/sessions/{session}/restore")
+                assert restored.status_code == 204
+                assert (await client.get(f"/v1/runs/{run}", params=params)).status_code == 200
         finally:
             await service.close()
 

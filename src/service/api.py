@@ -139,16 +139,48 @@ def create_app(
         return JSONResponse(session_view(await service.create_session(title=data.title)), 201)
 
     @routes.get("/sessions")
-    async def list_sessions(limit: int = max_list_items, before: str | None = None) -> JSONResponse:
+    async def list_sessions(
+        limit: int = max_list_items, before: str | None = None, archived: bool = False
+    ) -> JSONResponse:
         if not 1 <= limit <= max_list_items:
             raise _BadRequest
-        sessions = await service.list_sessions(limit=limit, before=before)
+        sessions = await service.list_sessions(limit=limit, before=before, archived=archived)
         return JSONResponse({"sessions": [session_view(session) for session in sessions]})
+
+    @routes.post("/sessions/{session_id}/archive", status_code=204)
+    async def archive_session(session_id: str) -> Response:
+        await service.set_session_archived(session_id, archived=True)
+        return Response(status_code=204)
+
+    @routes.post("/sessions/{session_id}/restore", status_code=204)
+    async def restore_session(session_id: str) -> Response:
+        await service.set_session_archived(session_id, archived=False)
+        return Response(status_code=204)
 
     @routes.get("/sessions/{session_id}/run")
     async def current_run(session_id: str) -> JSONResponse:
         state = await service.current_run(session_id)
         return JSONResponse(None if state is None else run_view(state, limit=max_list_items))
+
+    @routes.get("/tasks")
+    async def list_tasks(limit: int = max_list_items, before: str | None = None) -> JSONResponse:
+        if not 1 <= limit <= max_list_items:
+            raise _BadRequest
+        states, cursor = await service.list_tasks(limit=limit, before=before)
+        return JSONResponse(
+            {
+                "tasks": [
+                    {
+                        "session_id": state.session_id.value,
+                        "run_id": state.run_id.value,
+                        "submission_id": state.submission_id.value,
+                        "status": state.status.value,
+                    }
+                    for state in states
+                ],
+                "next_cursor": cursor,
+            }
+        )
 
     @routes.post("/sessions/{session_id}/messages")
     async def submit(session_id: str, request: Request) -> JSONResponse:

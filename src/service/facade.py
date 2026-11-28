@@ -58,6 +58,7 @@ class LocalAgentService:
     async def _handle(self, record: SessionRecord) -> AsyncIterator[AgentSession]:
         key = record.session_id
         async with self._lock:
+            await self._owned(key)
             active = self._sessions.get(key)
             if active is None:
                 handle = await self._agent.open_session(
@@ -91,11 +92,44 @@ class LocalAgentService:
             await handle.close()
 
     async def list_sessions(
-        self, *, limit: int, before: str | None = None
+        self, *, limit: int, before: str | None = None, archived: bool = False
     ) -> tuple[SessionRecord, ...]:
         return await self.store.list_sessions(
-            limit=limit, before=before, profile_id=self._agent.profile_id.value
+            limit=limit, before=before, profile_id=self._agent.profile_id.value, archived=archived
         )
+
+    async def set_session_archived(self, session_id: str, *, archived: bool) -> None:
+        async with self._lock:
+            if archived:
+                await self._owned(session_id)
+                if session_id in self._sessions or any(key[0] == session_id for key in self._jobs):
+                    raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+                head = await self._journal.load_head(SessionId(session_id))
+                if head.state is not None and (
+                    head.state.profile_id != self._agent.profile_id
+                    or not head.state.status.terminal
+                ):
+                    raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+            if not await self.store.set_archived(
+                session_id, self._agent.profile_id.value, archived=archived
+            ):
+                raise UnknownSessionError
+
+    async def list_tasks(
+        self, *, limit: int, before: str | None = None
+    ) -> tuple[tuple[RunState, ...], str | None]:
+        sessions = await self.list_sessions(limit=limit, before=before)
+        current: list[RunState] = []
+        for session in sessions:
+            head = await self._journal.load_head(SessionId(session.session_id))
+            if head.state is not None and head.state.profile_id.value == session.profile_id:
+                current.append(head.state)
+        cursor = None
+        if len(sessions) == limit and await self.list_sessions(
+            limit=1, before=sessions[-1].session_id
+        ):
+            cursor = sessions[-1].session_id
+        return tuple(current), cursor
 
     async def submit(
         self,
@@ -108,9 +142,9 @@ class LocalAgentService:
         record = await self._owned(session_id)
         async with self._handle(record) as handle:
             state = await handle.submit(message, SubmissionId(submission_id), on_accept=on_accept)
-        await self.store.upsert_session(
-            replace(record, updated_at=max(record.updated_at, self._now()))
-        )
+            await self.store.upsert_session(
+                replace(record, updated_at=max(record.updated_at, self._now()))
+            )
         return state
 
     async def start_submission(self, session_id: str, message: str, submission_id: str) -> RunState:

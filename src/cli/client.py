@@ -55,6 +55,8 @@ class LocalApiClient:
         self.close()
 
     def _read(self, response: httpx.Response) -> object:
+        if response.status_code == 204:
+            return None
         body = bytearray()
         for chunk in response.iter_bytes():
             if len(body) + len(chunk) > _MAX_RESPONSE:
@@ -88,8 +90,20 @@ class LocalApiClient:
     def create_session(self, title: str | None = None) -> dict[str, Any]:
         return _object(self.request("POST", "/v1/sessions", json={"title": title}))
 
-    def list_sessions(self) -> dict[str, Any]:
-        return _object(self.request("GET", "/v1/sessions"))
+    def list_sessions(self, *, archived: bool = False) -> dict[str, Any]:
+        return _object(self.request("GET", "/v1/sessions", params={"archived": archived}))
+
+    def set_session_archived(self, session_id: str, *, archived: bool) -> None:
+        operation = "archive" if archived else "restore"
+        self.request("POST", f"/v1/sessions/{_segment(session_id)}/{operation}")
+
+    def list_tasks(self, *, before: str | None = None, limit: int | None = None) -> dict[str, Any]:
+        params: dict[str, str | int] = {}
+        if before is not None:
+            params["before"] = before
+        if limit is not None:
+            params["limit"] = limit
+        return _object(self.request("GET", "/v1/tasks", params=params))
 
     def current(self, session_id: str) -> dict[str, Any] | None:
         value = self.request("GET", f"/v1/sessions/{_segment(session_id)}/run")

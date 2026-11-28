@@ -30,6 +30,14 @@ CLI 使用 Windows 凭据管理器中同一 profile 的本地 API 令牌。服�
 `harness cancel SESSION_ID RUN_ID SUBMISSION_ID`。待审批操作可在交互中批准或拒绝，
 也可调用 `harness approve SESSION_ID RUN_ID SUBMISSION_ID CALL_ID` 或对应的 `deny`。
 
+`harness task list` 显示每个会话最近一次提交的运行，可把返回的 `next_cursor`
+传给 `--before` 继续翻页。空会话不产生任务条目，因此一页可以没有条目但仍有下一页。
+`harness task show SESSION_ID RUN_ID SUBMISSION_ID` 查看指定运行，`task cancel` 停止它。
+
+使用 `harness session archive SESSION_ID` 收起闲置会话，`harness session list --archived`
+查询归档列表，再用 `harness session restore SESSION_ID` 恢复。正在执行或等待审批的
+会话须先完成或取消运行。归档保留历史和产物，可随时恢复。
+
 大段结果可以外部化为产物。使用
 `harness artifact show ARTIFACT_ID SESSION_ID RUN_ID SUBMISSION_ID` 查看元数据及文本预览，
 或用 `harness artifact save ARTIFACT_ID SESSION_ID RUN_ID SUBMISSION_ID DESTINATION`

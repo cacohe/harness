@@ -139,8 +139,10 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version != 1:
+            elif version not in (1, 2):
                 raise ControlStoreError
+            if version < 2:
+                db.executescript(_ARCHIVE_SCHEMA)
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
 
@@ -182,14 +184,23 @@ class SQLiteControlStore:
 
         def read(db: sqlite3.Connection) -> SessionRecord | None:
             row = db.execute(
-                f"SELECT {_SESSION_COLUMNS} FROM sessions WHERE session_id = ?", (session_id,)
+                f"""SELECT {_SESSION_COLUMNS} FROM sessions WHERE session_id = ?
+                AND NOT EXISTS (
+                    SELECT 1 FROM archived_sessions WHERE archived_sessions.session_id = sessions.session_id
+                )""",
+                (session_id,),
             ).fetchone()
             return None if row is None else SessionRecord(*row)
 
         return await self._run(read)
 
     async def list_sessions(
-        self, *, limit: int, before: str | None = None, profile_id: str | None = None
+        self,
+        *,
+        limit: int,
+        before: str | None = None,
+        profile_id: str | None = None,
+        archived: bool = False,
     ) -> tuple[SessionRecord, ...]:
         _limit(limit)
         if before is not None:
@@ -198,7 +209,13 @@ class SQLiteControlStore:
             ProfileId(profile_id)
 
         def read(db: sqlite3.Connection) -> tuple[SessionRecord, ...]:
-            predicates = []
+            archive_filter = (
+                "EXISTS (SELECT 1 FROM archived_sessions "
+                "WHERE archived_sessions.session_id = sessions.session_id)"
+            )
+            if not archived:
+                archive_filter = "NOT " + archive_filter
+            predicates = [archive_filter]
             values: list[str | int] = []
             if profile_id is not None:
                 predicates.append("profile_id = ?")
@@ -207,7 +224,7 @@ class SQLiteControlStore:
                 profile = "" if profile_id is None else " AND profile_id = ?"
                 predicates.append(
                     "(updated_at, session_id) < (SELECT updated_at, session_id FROM sessions"
-                    f" WHERE session_id = ?{profile})"
+                    f" WHERE session_id = ?{profile} AND {archive_filter})"
                 )
                 values.append(before)
                 if profile_id is not None:
@@ -221,6 +238,28 @@ class SQLiteControlStore:
             return tuple(SessionRecord(*row) for row in rows)
 
         return await self._run(read)
+
+    async def set_archived(self, session_id: str, profile_id: str, *, archived: bool) -> bool:
+        SessionId(session_id)
+        ProfileId(profile_id)
+
+        def write(db: sqlite3.Connection) -> bool:
+            db.execute("BEGIN IMMEDIATE")
+            if (
+                db.execute(
+                    "SELECT 1 FROM sessions WHERE session_id = ? AND profile_id = ?",
+                    (session_id, profile_id),
+                ).fetchone()
+                is None
+            ):
+                return False
+            if archived:
+                db.execute("INSERT OR IGNORE INTO archived_sessions VALUES (?)", (session_id,))
+            else:
+                db.execute("DELETE FROM archived_sessions WHERE session_id = ?", (session_id,))
+            return True
+
+        return await self._run(write)
 
     async def delete_session(self, session_id: str) -> bool:
         SessionId(session_id)
@@ -294,5 +333,14 @@ CREATE TABLE events (
 );
 CREATE INDEX events_cursor ON events(run_id, event_id);
 PRAGMA user_version = 1;
+COMMIT;
+"""
+
+_ARCHIVE_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE archived_sessions (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+PRAGMA user_version = 2;
 COMMIT;
 """

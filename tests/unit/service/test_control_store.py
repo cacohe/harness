@@ -1,8 +1,40 @@
 import asyncio
 import sqlite3
+from contextlib import closing
 
 import pytest
 from src.application.observability import Observation
+
+
+def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        stamp = "2026-11-28T00:00:00Z"
+        record = SessionRecord("old", "default", "Existing", stamp, stamp)
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.upsert_session(record)
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE archived_sessions")
+            db.execute("PRAGMA user_version = 1")
+        await store.open()
+        assert await store.get_session("old") == record
+        assert not await store.set_archived("old", "other", archived=True)
+        assert await store.set_archived("old", "default", archived=True)
+        await store.close()
+
+        reopened = SQLiteControlStore(path)
+        await reopened.open()
+        assert await reopened.get_session("old") is None
+        assert await reopened.list_sessions(limit=1, archived=True) == (record,)
+        assert await reopened.set_archived("old", "default", archived=False)
+        assert await reopened.get_session("old") == record
+        await reopened.close()
+
+    asyncio.run(scenario())
 
 
 def test_control_store_persists_sessions_and_exclusive_event_cursor(tmp_path):
