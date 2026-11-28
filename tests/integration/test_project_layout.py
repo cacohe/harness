@@ -48,6 +48,7 @@ EXPECTED_CORE_PATHS = {
     "tools/__init__.py",
     "tools/approval.py",
     "tools/contracts.py",
+    "tools/policy.py",
     "artifacts/__init__.py",
     "artifacts/contracts.py",
     "artifacts/lifecycle.py",

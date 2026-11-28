@@ -42,6 +42,7 @@ from src.core.execution.commands import (
     StartStep,
     StartToolCall,
     SubmitRun,
+    ToolCallRequest,
 )
 from src.core.execution.content import externalize_final_text, externalize_tool_result
 from src.core.execution.errors import InvalidTransition, RunErrorCode, RunFailure
@@ -67,6 +68,12 @@ from src.core.tools.contracts import (
     ToolResultStatus,
     ToolSpec,
     snapshot_tool_result,
+)
+from src.core.tools.policy import (
+    PolicyEffect,
+    ToolPolicy,
+    ToolPolicyInput,
+    snapshot_policy_decision,
 )
 
 
@@ -102,6 +109,7 @@ class RunCoordinator:
         context_counter: TokenCounter,
         skills: SkillProvider | None = None,
         skill_tool: ToolSpec | None = None,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
         self._context = context
         self._model = model
@@ -113,6 +121,9 @@ class RunCoordinator:
         self._request = context_request
         self._budget = context_budget
         self._counter = context_counter
+        if tool_policy is not None and not callable(getattr(tool_policy, "decide", None)):
+            raise ValueError("Tool policy is invalid")
+        self._tool_policy = tool_policy
         if (skills is None) != (skill_tool is None):
             raise ValueError("Skill provider and reserved tool must be configured together")
         if skill_tool is not None and (
@@ -252,7 +263,10 @@ class RunCoordinator:
                 driver.run_id.value,
                 step_id,
             )
-        except (InvalidTransition, ValueError):
+            requests = await self._apply_tool_policy(driver.state, requests)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
             return self._outcome(await driver.fail(RunErrorCode.MODEL_FAILED))
         if requests and driver.state.steps_started >= driver.state.limits.max_steps:
             return self._outcome(await driver.fail(RunErrorCode.LIMIT_EXCEEDED))
@@ -306,6 +320,44 @@ class RunCoordinator:
         )
         driver.transcript = (driver.entry("assistant", model_text),)
         return self._outcome(await driver.commit())
+
+    async def _apply_tool_policy(
+        self, state: RunState, requests: tuple[ToolCallRequest, ...]
+    ) -> tuple[ToolCallRequest, ...]:
+        policy = self._tool_policy
+        if policy is None:
+            return requests
+        selected = []
+        for request in requests:
+            if not request.available:
+                selected.append(request)
+                continue
+            decision = snapshot_policy_decision(
+                await policy.decide(
+                    ToolPolicyInput(
+                        state.profile_id,
+                        state.session_id,
+                        state.run_id,
+                        request.tool_call_id,
+                        request.name,
+                        request.arguments_json,
+                        request.approval_scope,
+                        request.workspace_id,
+                    )
+                )
+            )
+            if decision.effect is PolicyEffect.DENY:
+                selected.append(
+                    dataclass_replace(request, requires_approval=False, available=False)
+                )
+            else:
+                selected.append(
+                    dataclass_replace(
+                        request,
+                        requires_approval=decision.effect is PolicyEffect.ASK,
+                    )
+                )
+        return tuple(selected)
 
     async def _continue_tools(self, driver: _Driver) -> RunOutcome:
         """Execute the persisted tool batch in order and commit its transcript."""

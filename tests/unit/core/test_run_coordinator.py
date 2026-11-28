@@ -42,6 +42,7 @@ from src.core.execution.state import RunState, RunStatus
 from src.core.ids import EventId, ProfileId, RunId, SessionId, SubmissionId
 from src.core.persistence.journal import ConversationSummaryCheckpoint, JournalError
 from src.core.tools.contracts import ToolApproval, ToolResult, ToolResultStatus, ToolSpec
+from src.core.tools.policy import PolicyEffect, ToolPolicyDecision, ToolPolicyInput
 
 NOW = datetime(2026, 11, 18, tzinfo=timezone.utc)
 RUN = RunId("run")
@@ -170,6 +171,16 @@ class Tools:
         return value
 
 
+class Policy:
+    def __init__(self, *decisions):
+        self.decisions = deque(decisions)
+        self.inputs = []
+
+    async def decide(self, value):
+        self.inputs.append(value)
+        return self.decisions.popleft()
+
+
 class Journal(InMemoryRunJournal):
     def __init__(self, calls):
         super().__init__()
@@ -225,6 +236,7 @@ def coordinator(
     context_budget=BUDGET,
     model=None,
     skills=None,
+    tool_policy=None,
 ):
     calls = []
     journal = journal or Journal(calls)
@@ -248,8 +260,87 @@ def coordinator(
         context_counter=ExactTokenCounter(),
         skills=skills,
         skill_tool=load_skill_tool_spec() if skills is not None else None,
+        tool_policy=tool_policy,
     )
     return result, calls, journal, tools, repository
+
+
+@pytest.mark.parametrize(
+    ("effect", "original_approval", "available", "requires_approval"),
+    [
+        (PolicyEffect.ALLOW, True, True, False),
+        (PolicyEffect.ASK, False, True, True),
+        (PolicyEffect.DENY, False, False, False),
+    ],
+)
+def test_policy_decision_is_frozen_into_the_durable_tool_request(
+    effect, original_approval, available, requires_approval
+):
+    spec = ToolSpec(
+        "write",
+        "write",
+        "{}",
+        requires_approval=original_approval,
+        approval_scope="workspace-write",
+        workspace_id="workspace",
+    )
+    arguments = '{"path":"notes/today.md"}'
+    policy = Policy(ToolPolicyDecision(effect))
+    coordinator_, _, _, tools, _ = coordinator(
+        responses=[ModelResponse(tool_calls=(ModelToolCall("call", "write", arguments),))],
+        specs=(spec,),
+        tool_policy=policy,
+    )
+
+    durable = run(coordinator_.advance(initial(), submit())).state
+
+    assert durable.current_step is not None
+    assert durable.current_step.model_call is not None
+    (tool_request,) = durable.current_step.model_call.tool_requests
+    assert tool_request.available is available
+    assert tool_request.requires_approval is requires_approval
+    assert policy.inputs == [
+        ToolPolicyInput(
+            PROFILE,
+            SESSION,
+            RUN,
+            "call",
+            "write",
+            arguments,
+            "workspace-write",
+            "workspace",
+        )
+    ]
+    assert tools.requests == []
+
+
+def test_denied_policy_call_never_reaches_the_tool_gateway():
+    policy = Policy(ToolPolicyDecision(PolicyEffect.DENY))
+    coordinator_, _, _, tools, _ = coordinator(
+        responses=[ModelResponse(tool_calls=(ModelToolCall("call", "write", "{}"),))],
+        specs=(ToolSpec("write", "write", "{}"),),
+        tool_policy=policy,
+    )
+    durable = run(coordinator_.advance(initial(), submit())).state
+
+    run(coordinator_.advance(durable, AdvanceRun(RUN, SESSION, context=command_context("tools"))))
+
+    assert tools.requests == []
+
+
+def test_invalid_policy_response_fails_before_a_tool_can_start():
+    policy = Policy(object())
+    coordinator_, _, _, tools, _ = coordinator(
+        responses=[ModelResponse(tool_calls=(ModelToolCall("call", "read", "{}"),))],
+        specs=(ToolSpec("read", "read", "{}"),),
+        tool_policy=policy,
+    )
+
+    outcome = run(coordinator_.advance(initial(), submit()))
+
+    assert outcome.state.status is RunStatus.FAILED
+    assert outcome.state.failure == RunFailure(RunErrorCode.MODEL_FAILED)
+    assert tools.requests == []
 
 
 def test_skill_catalog_is_disclosed_without_bodies_before_activation():
