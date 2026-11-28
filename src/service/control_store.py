@@ -441,6 +441,46 @@ class SQLiteControlStore:
 
         await self._run(write)
 
+    async def find_permission_decision(
+        self, profile_id: str, session_id: str, run_id: str, tool_call_id: str
+    ) -> PermissionAudit | None:
+        ProfileId(profile_id)
+        SessionId(session_id)
+        RunId(run_id)
+        _opaque(tool_call_id)
+
+        def read(db: sqlite3.Connection) -> PermissionAudit | None:
+            row = db.execute(
+                f"""SELECT {_AUDIT_COLUMNS} FROM permission_audit
+                WHERE profile_id = ? AND session_id = ? AND run_id = ?
+                    AND tool_call_id = ? AND category = 'decision'
+                ORDER BY created_at DESC, audit_id DESC LIMIT 1""",
+                (profile_id, session_id, run_id, tool_call_id),
+            ).fetchone()
+            return None if row is None else _permission_audit(row)
+
+        return await self._run(read)
+
+    async def rule_allows_bound_call(self, rule_id: str, profile_id: str) -> bool:
+        _opaque(rule_id)
+        ProfileId(profile_id)
+
+        def read(db: sqlite3.Connection) -> bool:
+            row = db.execute(
+                f"""SELECT {_RULE_COLUMNS}, revoked_at FROM permission_rules
+                WHERE rule_id = ? AND profile_id = ?""",
+                (rule_id, profile_id),
+            ).fetchone()
+            if row is None:
+                return False
+            selected = _permission_rule(row[:-1])
+            revoked_at = row[-1]
+            if revoked_at is not None:
+                _validate_timestamp(revoked_at)
+            return selected.lifetime is PermissionLifetime.ONCE or revoked_at is None
+
+        return await self._run(read)
+
     async def list_audit(
         self, profile_id: str, *, limit: int, before: str | None = None
     ) -> tuple[PermissionAudit, ...]:

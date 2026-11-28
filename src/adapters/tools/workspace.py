@@ -123,7 +123,8 @@ def workspace_entries(workspaces: tuple[WorkspacePaths, ...]) -> tuple[ToolCatal
                 approval_scope=scope,
                 workspace_id=paths.workspace_id,
             )
-            entries.append(ToolCatalogEntry(spec, handler, mutating))
+            bound_handler = handler.__call__ if mutating else handler
+            entries.append(ToolCatalogEntry(spec, bound_handler, mutating))
     return tuple(entries)
 
 

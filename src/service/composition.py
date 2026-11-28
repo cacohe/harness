@@ -6,11 +6,19 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
 
+from src.adapters.artifacts.externalizer import ArtifactPolicy, PolicyArtifactExternalizer
 from src.adapters.artifacts.filesystem import FilesystemArtifactRepository
 from src.adapters.context.bounded import BoundedContextProvider
 from src.adapters.context.tokenizers import ConservativeTokenCounter
 from src.adapters.model.litellm import LiteLLMModelGateway
 from src.adapters.persistence.sqlite import SQLiteRunJournal
+from src.adapters.tools.catalog import ToolCatalog
+from src.adapters.tools.execution_store import SQLiteToolExecutionStore
+from src.adapters.tools.local import LocalToolGateway
+from src.adapters.tools.policy import PolicyToolGateway
+from src.adapters.tools.router import ToolRouter
+from src.adapters.tools.workspace import workspace_entries
+from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.application.composition import ApplicationConfig, create_production_agent
 from src.core.context.contracts import ContextRequest, TokenCounter
 from src.core.context.model import ModelGateway, ModelMessage, ModelRole
@@ -22,6 +30,7 @@ from src.core.tools.contracts import ToolGateway
 from src.service.config import LocalServiceConfig
 from src.service.control_store import SQLiteControlStore
 from src.service.facade import LocalAgentService
+from src.service.permissions import PersistentPermissionPolicy
 
 
 class SystemClock:
@@ -92,6 +101,33 @@ async def create_local_service(
         repository = FilesystemArtifactRepository(
             paths.artifact_root, app_config.max_artifact_bytes
         )
+        externalizer = PolicyArtifactExternalizer(
+            repository,
+            ArtifactPolicy(
+                app_config.max_inline_artifact_bytes,
+                app_config.max_artifact_bytes,
+                app_config.max_artifact_summary_bytes,
+                frozenset({"application/json", "text/plain", "application/octet-stream"}),
+            ),
+        )
+        workspace_paths = tuple(WorkspacePaths(workspace) for workspace in config.workspaces)
+        entries = workspace_entries(workspace_paths)
+        policy = PersistentPermissionPolicy(store, profile_id=config.profile_id)
+        selected_tools = dependencies.tools
+        if entries:
+            execution_store = SQLiteToolExecutionStore(paths.tool_db)
+            await execution_store.recover_abandoned()
+            local_gateway = LocalToolGateway(
+                ToolCatalog(entries),
+                execution_store,
+                externalizer,
+                timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
+            )
+            guarded_gateway = PolicyToolGateway(policy, local_gateway)
+            selected_tools = ToolRouter(
+                {entry.spec.name: guarded_gateway for entry in entries},
+                fallback=dependencies.tools,
+            )
         counter = dependencies.token_counter or ConservativeTokenCounter()
         ids = dependencies.ids or UuidIds()
         clock = dependencies.clock or SystemClock()
@@ -106,12 +142,13 @@ async def create_local_service(
                 "local-v1",
                 ModelMessage(ModelRole.SYSTEM, config.system_prompt),
                 ModelMessage(ModelRole.USER, message),
+                tuple(entry.spec for entry in entries),
             )
 
         agent = await create_production_agent(
             app_config,
             model=model,
-            tools=dependencies.tools,
+            tools=selected_tools,
             context=BoundedContextProvider(journal, counter),
             context_counter=counter,
             context_request_factory=request_factory,
@@ -119,9 +156,12 @@ async def create_local_service(
             clock=clock,
             profile_id=ProfileId(config.profile_id),
             journal=journal,
+            artifacts=externalizer,
             artifact_repository=repository,
+            owned_resources=(repository, externalizer),
             observer=store,
             skills=dependencies.skills,
+            tool_policy=policy,
         )
     except BaseException:
         await store.close()

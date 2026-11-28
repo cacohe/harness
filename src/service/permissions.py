@@ -12,6 +12,7 @@ from uuid import uuid4
 from src.core.execution.commands import _check_child_id
 from src.core.ids import ProfileId, RunId, SessionId
 from src.core.tools.approval import validate_approval_binding
+from src.core.tools.contracts import ToolApproval, ToolRequest
 from src.core.tools.policy import PolicyEffect, ToolPolicyDecision, ToolPolicyInput
 
 _COMMAND_FAMILY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}")
@@ -140,18 +141,33 @@ class PermissionStore(Protocol):
 
     async def append_audit(self, audit: PermissionAudit) -> None: ...
 
+    async def match_rules(
+        self, profile_id: str, session_id: str, target: PolicyTarget
+    ) -> tuple[PermissionRule, ...]: ...
+
+    async def find_permission_decision(
+        self, profile_id: str, session_id: str, run_id: str, tool_call_id: str
+    ) -> PermissionAudit | None: ...
+
+    async def rule_allows_bound_call(self, rule_id: str, profile_id: str) -> bool: ...
+
 
 class PersistentPermissionPolicy:
-    def __init__(self, store: PermissionStore) -> None:
+    def __init__(self, store: PermissionStore, *, profile_id: str | None = None) -> None:
         if not callable(getattr(store, "resolve_rule", None)) or not callable(
             getattr(store, "append_audit", None)
         ):
             raise ValueError("Permission store is invalid")
+        if profile_id is not None:
+            ProfileId(profile_id)
         self._store = store
+        self._profile_id = profile_id
 
     async def decide(self, value: ToolPolicyInput) -> ToolPolicyDecision:
         if type(value) is not ToolPolicyInput:
             raise ValueError("Tool policy input is invalid")
+        if self._profile_id is not None and value.profile_id.value != self._profile_id:
+            return ToolPolicyDecision(PolicyEffect.DENY)
         category = "decision"
         try:
             selected = classify_policy_input(value)
@@ -182,6 +198,61 @@ class PersistentPermissionPolicy:
             return ToolPolicyDecision(PolicyEffect.DENY)
         return ToolPolicyDecision(effect)
 
+    async def revalidate(self, request: ToolRequest) -> tuple[PolicyEffect, PolicyTarget]:
+        if type(request) is not ToolRequest or self._profile_id is None:
+            raise ValueError("Bound permission policy is required")
+        value = _request_input(self._profile_id, request)
+        target = PolicyTarget(
+            request.name,
+            OperationClass.UNCLASSIFIED,
+            request.workspace_id,
+        )
+        try:
+            target = classify_policy_input(value)
+            matches = await self._store.match_rules(
+                self._profile_id, request.session_id.value, target
+            )
+            if any(rule.effect is PolicyEffect.DENY for rule in matches):
+                return PolicyEffect.DENY, target
+            decision = await self._store.find_permission_decision(
+                self._profile_id,
+                request.session_id.value,
+                request.run_id.value,
+                request.tool_call_id,
+            )
+            if decision is None:
+                return PolicyEffect.DENY, target
+            if request.approval is ToolApproval.APPROVED:
+                return (
+                    (PolicyEffect.ALLOW, target)
+                    if decision.effect is PolicyEffect.ASK
+                    else (PolicyEffect.DENY, target)
+                )
+            if (
+                request.approval is not ToolApproval.NOT_REQUIRED
+                or decision.effect is not PolicyEffect.ALLOW
+            ):
+                return PolicyEffect.DENY, target
+            if decision.rule_id is not None and not await self._store.rule_allows_bound_call(
+                decision.rule_id, self._profile_id
+            ):
+                return PolicyEffect.DENY, target
+            return PolicyEffect.ALLOW, target
+        except Exception:
+            return PolicyEffect.DENY, target
+
+    async def audit_execution(
+        self,
+        request: ToolRequest,
+        target: PolicyTarget,
+        effect: PolicyEffect,
+        category: str,
+    ) -> None:
+        if type(request) is not ToolRequest or self._profile_id is None:
+            raise ValueError("Bound permission policy is required")
+        value = _request_input(self._profile_id, request)
+        await self._store.append_audit(_audit(value, target, effect, None, category))
+
 
 def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
     try:
@@ -191,23 +262,24 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
     if type(arguments) is not dict:
         raise ValueError("Tool arguments are invalid")
     name = value.name
-    if name in {"file_read", "directory_list"}:
+    base_name = name.rsplit("__", 1)[-1]
+    if base_name in {"file_read", "directory_list"}:
         resource = _argument_resource(arguments, required=True)
         operation = OperationClass.READ
         family = None
-    elif name == "workspace_search":
+    elif base_name == "workspace_search":
         resource = _argument_resource(arguments, required=False)
         operation = OperationClass.READ
         family = None
-    elif name == "git_status":
+    elif base_name in {"git_status", "read_artifact", "load_skill"}:
         resource = None
         operation = OperationClass.READ
         family = None
-    elif name == "apply_patch":
+    elif base_name == "apply_patch":
         resource = _argument_resource(arguments, required=True)
         operation = OperationClass.WRITE
         family = None
-    elif name == "run_command":
+    elif base_name == "run_command":
         argv = arguments.get("argv")
         if (
             type(argv) is not list
@@ -284,6 +356,19 @@ def _audit(
         resource_name=resource_name,
         command_family=target.command_family,
         category=category,
+    )
+
+
+def _request_input(profile_id: str, request: ToolRequest) -> ToolPolicyInput:
+    return ToolPolicyInput(
+        ProfileId(profile_id),
+        request.session_id,
+        request.run_id,
+        request.tool_call_id,
+        request.name,
+        request.arguments_json,
+        request.approval_scope,
+        request.workspace_id,
     )
 
 

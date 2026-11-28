@@ -1,7 +1,7 @@
 import asyncio
 
-from src.core.context.model import ModelResponse
-from src.service.config import LocalServiceConfig, ServicePaths
+from src.core.context.model import ModelResponse, ModelToolCall
+from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
 
 
 def test_service_restart_reopens_existing_session_and_replays_submission(tmp_path):
@@ -47,5 +47,63 @@ def test_service_restart_reopens_existing_session_and_replays_submission(tmp_pat
             assert events[-1].status == "completed"
         finally:
             await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_service_composes_persistent_policy_and_workspace_tools_across_restart(tmp_path):
+    from src.service.composition import ServiceDependencies, create_local_service
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "note.txt").write_text("hello", encoding="utf-8")
+
+    class Model:
+        calls = 0
+
+        async def complete(self, request):
+            self.calls += 1
+            names = {tool.name for tool in request.tools}
+            assert {
+                "file_read",
+                "directory_list",
+                "workspace_search",
+                "apply_patch",
+                "git_status",
+                "run_command",
+            } <= names
+            if self.calls == 1:
+                return ModelResponse(
+                    tool_calls=(ModelToolCall("read-call", "file_read", '{"path":"note.txt"}'),)
+                )
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            session = await service.create_session()
+            state = await service.submit(session.session_id, "read note", "submission")
+            assert state.final_text == "done"
+            first_audit = await service.store.list_audit("default", limit=10)
+            assert any(item.tool_name == "file_read" for item in first_audit)
+        finally:
+            await service.close()
+
+        reopened = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            audit = await reopened.store.list_audit("default", limit=10)
+            assert audit == first_audit
+        finally:
+            await reopened.close()
 
     asyncio.run(scenario())
