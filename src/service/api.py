@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,10 +18,18 @@ from src.application.runtime import (
 from src.core.execution.errors import RunErrorCode
 from src.core.execution.state import RunStatus
 from src.core.persistence.journal import JournalError
+from src.core.tools.policy import PolicyEffect
 from src.service.auth import AuthenticationError, LocalAuthenticator
 from src.service.control_store import ControlStoreError
 from src.service.facade import LocalAgentService, UnknownSessionError
-from src.service.serialization import artifact_view, run_view, session_view
+from src.service.permissions import PermissionLifetime
+from src.service.serialization import (
+    artifact_view,
+    audit_view,
+    permission_view,
+    run_view,
+    session_view,
+)
 from src.service.sse import cursor, event_stream
 
 
@@ -41,6 +50,16 @@ class _Approval(_Body):
     session_id: str
     submission_id: str
     approved: bool
+    remember: Literal["session", "always"] | None = None
+
+
+class _PermissionCreate(_Body):
+    session_id: str
+    run_id: str
+    submission_id: str
+    tool_call_id: str
+    effect: Literal["allow", "deny"]
+    lifetime: Literal["session", "always"]
 
 
 class _BadRequest(ValueError):
@@ -233,8 +252,61 @@ def create_app(
         selected = await service.find_run(data.session_id, run_id, data.submission_id)
         if selected.status is not RunStatus.WAITING_APPROVAL:
             return _error(409, "run_conflict", "The run is not waiting for approval.")
+        if data.remember is not None:
+            await service.remember_permission(
+                data.session_id,
+                run_id,
+                data.submission_id,
+                tool_call_id,
+                PolicyEffect.ALLOW if data.approved else PolicyEffect.DENY,
+                PermissionLifetime(data.remember),
+            )
         state = await service.decide(data.session_id, run_id, tool_call_id, data.approved)
         return JSONResponse(run_view(state, limit=max_list_items))
+
+    @routes.post("/permissions", status_code=201)
+    async def create_permission(request: Request) -> JSONResponse:
+        data = _PermissionCreate.model_validate_json(await _body(request, max_request_bytes))
+        rule = await service.remember_permission(
+            data.session_id,
+            data.run_id,
+            data.submission_id,
+            data.tool_call_id,
+            PolicyEffect(data.effect),
+            PermissionLifetime(data.lifetime),
+        )
+        return JSONResponse(permission_view(rule), 201)
+
+    @routes.get("/permissions")
+    async def list_permissions(
+        limit: int = max_list_items, before: str | None = None
+    ) -> JSONResponse:
+        if not 1 <= limit <= max_list_items:
+            raise _BadRequest
+        rules, next_cursor = await service.list_permissions(limit=limit, before=before)
+        return JSONResponse(
+            {
+                "permissions": [permission_view(rule) for rule in rules],
+                "next_cursor": next_cursor,
+            }
+        )
+
+    @routes.delete("/permissions/{rule_id}", status_code=204)
+    async def revoke_permission(rule_id: str) -> Response:
+        await service.revoke_permission(rule_id)
+        return Response(status_code=204)
+
+    @routes.get("/audit")
+    async def list_audit(limit: int = max_list_items, before: str | None = None) -> JSONResponse:
+        if not 1 <= limit <= max_list_items:
+            raise _BadRequest
+        audit, next_cursor = await service.list_audit(limit=limit, before=before)
+        return JSONResponse(
+            {
+                "audit": [audit_view(item) for item in audit],
+                "next_cursor": next_cursor,
+            }
+        )
 
     @routes.post("/runs/{run_id}/cancel")
     async def cancel(run_id: str, session_id: str, submission_id: str) -> JSONResponse:

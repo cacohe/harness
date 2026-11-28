@@ -4,6 +4,7 @@ from src.core.artifacts.contracts import ArtifactRef
 from src.core.execution.events import JsonValue
 from src.core.execution.state import RunState, ToolCallState
 from src.service.control_store import ServiceEvent, SessionRecord
+from src.service.permissions import PermissionAudit, PermissionRule
 
 
 def artifact_view(ref: ArtifactRef) -> dict[str, JsonValue]:
@@ -83,4 +84,40 @@ def session_view(record: SessionRecord) -> dict[str, JsonValue]:
         "title": record.title,
         "created_at": record.created_at,
         "updated_at": record.updated_at,
+    }
+
+
+def permission_view(rule: PermissionRule) -> dict[str, JsonValue]:
+    target = rule.target
+    return {
+        "rule_id": rule.rule_id,
+        "effect": rule.effect.value,
+        "lifetime": rule.lifetime.value,
+        "session_id": rule.session_id,
+        "created_at": rule.created_at,
+        "target": {
+            "tool_name": target.tool_name,
+            "operation": target.operation.value,
+            "workspace_id": target.workspace_id,
+            "resource": target.resource,
+            "command_family": target.command_family,
+        },
+    }
+
+
+def audit_view(audit: PermissionAudit) -> dict[str, JsonValue]:
+    return {
+        "audit_id": audit.audit_id,
+        "session_id": audit.session_id,
+        "run_id": audit.run_id,
+        "tool_call_id": audit.tool_call_id,
+        "effect": audit.effect.value,
+        "operation": audit.operation.value,
+        "tool_name": audit.tool_name,
+        "workspace_id": audit.workspace_id,
+        "rule_id": audit.rule_id,
+        "resource_name": audit.resource_name,
+        "command_family": audit.command_family,
+        "category": audit.category,
+        "created_at": audit.created_at,
     }

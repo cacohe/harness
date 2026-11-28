@@ -10,10 +10,17 @@ from src.application.runtime import RuntimeBusyError
 from src.core.artifacts.contracts import ArtifactRef, ArtifactRepository
 from src.core.artifacts.lifecycle import ArtifactOwnershipStore
 from src.core.execution.errors import RunErrorCode
-from src.core.execution.state import RunState
+from src.core.execution.state import RunState, RunStatus
 from src.core.ids import Clock, IdGenerator, ProfileId, RunId, SessionId, SubmissionId
 from src.core.persistence.journal import JournalError, RunJournal
+from src.core.tools.policy import PolicyEffect
 from src.service.control_store import SessionRecord, SQLiteControlStore
+from src.service.permissions import (
+    PermissionAudit,
+    PermissionLifetime,
+    PermissionRule,
+    PersistentPermissionPolicy,
+)
 
 
 class UnknownSessionError(LookupError):
@@ -30,6 +37,7 @@ class LocalAgentService:
         clock: Clock,
         repository: ArtifactRepository,
         ownership: ArtifactOwnershipStore,
+        permissions: PersistentPermissionPolicy,
     ) -> None:
         self._agent = agent
         self.store = store
@@ -38,6 +46,7 @@ class LocalAgentService:
         self._clock = clock
         self._repository = repository
         self._ownership = ownership
+        self._permissions = permissions
         self._sessions: dict[str, tuple[AgentSession, int]] = {}
         self._lock = asyncio.Lock()
         self._jobs: dict[
@@ -230,6 +239,59 @@ class LocalAgentService:
     ) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:
             return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+
+    async def remember_permission(
+        self,
+        session_id: str,
+        run_id: str,
+        submission_id: str,
+        tool_call_id: str,
+        effect: PolicyEffect,
+        lifetime: PermissionLifetime,
+    ) -> PermissionRule:
+        state = await self.find_run(session_id, run_id, submission_id)
+        step = state.current_step
+        pending = None if step is None else step.tool_call
+        if (
+            state.status is not RunStatus.WAITING_APPROVAL
+            or pending is None
+            or pending.tool_call_id != tool_call_id
+            or pending.approval is None
+            or pending.approval.approved is not None
+        ):
+            raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+        return await self._permissions.remember(
+            pending.request,
+            state.session_id,
+            state.run_id,
+            effect,
+            lifetime,
+        )
+
+    async def list_permissions(
+        self, *, limit: int, before: str | None = None
+    ) -> tuple[tuple[PermissionRule, ...], str | None]:
+        requested = min(limit + 1, 1_024)
+        rules = await self.store.list_rules(
+            self._agent.profile_id.value, limit=requested, before=before
+        )
+        has_more = len(rules) > limit or (limit == 1_024 and len(rules) == limit)
+        selected = rules[:limit]
+        return selected, selected[-1].rule_id if has_more and selected else None
+
+    async def revoke_permission(self, rule_id: str) -> None:
+        await self.store.revoke_rule(rule_id, self._agent.profile_id.value)
+
+    async def list_audit(
+        self, *, limit: int, before: str | None = None
+    ) -> tuple[tuple[PermissionAudit, ...], str | None]:
+        requested = min(limit + 1, 1_024)
+        audit = await self.store.list_audit(
+            self._agent.profile_id.value, limit=requested, before=before
+        )
+        has_more = len(audit) > limit or (limit == 1_024 and len(audit) == limit)
+        selected = audit[:limit]
+        return selected, selected[-1].audit_id if has_more and selected else None
 
     async def cancel(self, session_id: str, run_id: str) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:

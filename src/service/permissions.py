@@ -9,7 +9,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Protocol
 from uuid import uuid4
 
-from src.core.execution.commands import _check_child_id
+from src.core.execution.commands import ToolCallRequest, _check_child_id
 from src.core.ids import ProfileId, RunId, SessionId
 from src.core.tools.approval import validate_approval_binding
 from src.core.tools.contracts import ToolApproval, ToolRequest
@@ -135,6 +135,8 @@ class PermissionAudit:
 
 
 class PermissionStore(Protocol):
+    async def add_rule(self, rule: PermissionRule) -> PermissionRule: ...
+
     async def resolve_rule(
         self, profile_id: str, session_id: str, target: PolicyTarget
     ) -> PermissionRule | None: ...
@@ -197,6 +199,45 @@ class PersistentPermissionPolicy:
         except Exception:
             return ToolPolicyDecision(PolicyEffect.DENY)
         return ToolPolicyDecision(effect)
+
+    async def remember(
+        self,
+        request: ToolCallRequest,
+        session_id: SessionId,
+        run_id: RunId,
+        effect: PolicyEffect,
+        lifetime: PermissionLifetime,
+    ) -> PermissionRule:
+        if (
+            self._profile_id is None
+            or type(request) is not ToolCallRequest
+            or type(session_id) is not SessionId
+            or type(run_id) is not RunId
+            or effect not in (PolicyEffect.ALLOW, PolicyEffect.DENY)
+            or lifetime not in (PermissionLifetime.SESSION, PermissionLifetime.ALWAYS)
+        ):
+            raise ValueError("Remembered permission is invalid")
+        value = ToolPolicyInput(
+            ProfileId(self._profile_id),
+            session_id,
+            run_id,
+            request.tool_call_id,
+            request.name,
+            request.arguments_json,
+            request.approval_scope,
+            request.workspace_id,
+        )
+        return await self._store.add_rule(
+            PermissionRule(
+                uuid4().hex,
+                self._profile_id,
+                effect,
+                lifetime,
+                classify_policy_input(value),
+                datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+                session_id=None if lifetime is PermissionLifetime.ALWAYS else session_id.value,
+            )
+        )
 
     async def revalidate(self, request: ToolRequest) -> tuple[PolicyEffect, PolicyTarget]:
         if type(request) is not ToolRequest or self._profile_id is None:

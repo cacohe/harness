@@ -166,4 +166,4 @@ async def create_local_service(
     except BaseException:
         await store.close()
         raise
-    return LocalAgentService(agent, store, journal, ids, clock, repository, journal)
+    return LocalAgentService(agent, store, journal, ids, clock, repository, journal, policy)
