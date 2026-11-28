@@ -11,6 +11,17 @@ uv run --locked harness doctor
 uv run --locked harness serve
 ```
 
+样例配置显式把当前项目目录设为可信工作区：
+
+```toml
+[[workspaces]]
+workspace_id = "project"
+root = "."
+```
+
+只配置你愿意让 Agent 读取和修改的项目目录；不要把用户主目录、磁盘根目录或凭据目录
+设为工作区。未配置 `[[workspaces]]` 时，本地文件和命令工具不会暴露给模型。
+
 在第二个终端打开同一项目目录。
 
 ```powershell
@@ -29,6 +40,31 @@ CLI 使用 Windows 凭据管理器中同一 profile 的本地 API 令牌。服�
 `session resume` 继续查看。需要停止具体运行时，使用
 `harness cancel SESSION_ID RUN_ID SUBMISSION_ID`。待审批操作可在交互中批准或拒绝，
 也可调用 `harness approve SESSION_ID RUN_ID SUBMISSION_ID CALL_ID` 或对应的 `deny`。
+使用 `--remember session` 只在当前会话记住该调用的精确目标；使用 `--remember always`
+为当前 profile 持久记住。规则从待审批调用派生，CLI 不接受任意路径或命令字符串作为规则。
+
+## 本地工具与权限
+
+每个显式工作区提供六个有界 Native 工具：`file_read`、`directory_list`、
+`workspace_search`、`apply_patch`、`git_status` 和 `run_command`。命令工具只接收 argv
+数组并直接启动可执行文件，不经过 shell；文件工具拒绝越界路径、敏感目录、符号链接/
+reparse point，并遵守 `.gitignore`。`apply_patch` 还要求调用方提供修改前 SHA-256，避免
+覆盖并发变化。
+
+权限默认值保持简单且保守：读取操作默认允许，写入和命令操作默认需要审批，未分类操作默认拒绝。
+显式 deny 优先于 allow。执行前会重新读取当前规则，因此刚撤销的 allow 或新增
+的 deny 会在副作用发生前生效。
+
+```powershell
+uv run --locked harness permission list
+uv run --locked harness permission revoke RULE_ID
+uv run --locked harness audit list
+uv run --locked harness approve SESSION_ID RUN_ID SUBMISSION_ID CALL_ID --remember session
+uv run --locked harness approve SESSION_ID RUN_ID SUBMISSION_ID CALL_ID --remember always
+```
+
+规则和审计命令支持 `--limit` 与 `--before` 分页，输出只包含工作区内相对资源、命令族和
+决策结果，不包含补丁正文、完整 argv、环境变量或凭据。撤销只影响后续派发；已经完成的副作用无法撤销。
 
 `harness task list` 显示每个会话最近一次提交的运行，可把返回的 `next_cursor`
 传给 `--before` 继续翻页。空会话不产生任务条目，因此一页可以没有条目但仍有下一页。
@@ -50,5 +86,6 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 不可继续的运行。备份前请停止服务并等其退出，然后一起备份三个 SQLite 数据库
 及产物目录。诊断命令可检查本地配置、数据目录、SQLite 状态和服务可达性。
 
-首版包含会话聊天、运行控制及产物读取。长期记忆、持久权限规则、独立任务队列、
-删除历史数据和 Web UI 尚未提供。
+当前单机版本包含会话聊天、运行控制、产物读取、持久权限/审计，以及显式工作区内的
+文件、搜索、补丁、Git 状态和 Native 命令工具。长期记忆、独立任务队列、删除历史数据、
+Web/MCP 工具和 Web UI 尚未提供。

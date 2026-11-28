@@ -8,7 +8,7 @@ from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Any, Iterator
+from typing import Annotated, Any, Iterator, Literal, cast
 from uuid import uuid4
 
 import typer
@@ -27,6 +27,10 @@ tasks = typer.Typer(no_args_is_help=True)
 app.add_typer(tasks, name="task")
 artifacts = typer.Typer(no_args_is_help=True)
 app.add_typer(artifacts, name="artifact")
+permissions = typer.Typer(no_args_is_help=True)
+app.add_typer(permissions, name="permission")
+audit = typer.Typer(no_args_is_help=True)
+app.add_typer(audit, name="audit")
 console = Console(highlight=False)
 error_console = Console(stderr=True, highlight=False)
 _CONFIG = Path("harness.toml")
@@ -264,11 +268,31 @@ def resume(ctx: typer.Context, session_id: str, message: str | None = None) -> N
 
 @app.command()
 def approve(
-    ctx: typer.Context, session_id: str, run_id: str, submission_id: str, call: str
+    ctx: typer.Context,
+    session_id: str,
+    run_id: str,
+    submission_id: str,
+    call: str,
+    remember: Annotated[
+        str | None,
+        typer.Option(help="Remember this exact call target for session or always."),
+    ] = None,
 ) -> None:
     """Approve a pending tool call."""
+    if remember not in (None, "session", "always"):
+        raise typer.BadParameter("must be session or always", param_hint="--remember")
     with _client(ctx) as client:
-        _show(ctx, client.decide(session_id, run_id, submission_id, call, True))
+        _show(
+            ctx,
+            client.decide(
+                session_id,
+                run_id,
+                submission_id,
+                call,
+                True,
+                remember=cast(Literal["session", "always"] | None, remember),
+            ),
+        )
 
 
 @app.command()
@@ -291,6 +315,30 @@ def list_tasks(ctx: typer.Context, before: str | None = None, limit: int | None 
     """List the latest saved run of each session on this page."""
     with _client(ctx) as client:
         _show(ctx, client.list_tasks(before=before, limit=limit))
+
+
+@permissions.command("list")
+def list_permissions(
+    ctx: typer.Context, before: str | None = None, limit: int | None = None
+) -> None:
+    """List active permission rules without raw tool arguments."""
+    with _client(ctx) as client:
+        _show(ctx, client.list_permissions(before=before, limit=limit))
+
+
+@permissions.command("revoke")
+def revoke_permission(ctx: typer.Context, rule_id: str) -> None:
+    """Revoke a permission rule for future dispatches."""
+    with _client(ctx) as client:
+        client.revoke_permission(rule_id)
+        _show(ctx, {"rule_id": rule_id, "revoked": True})
+
+
+@audit.command("list")
+def list_audit(ctx: typer.Context, before: str | None = None, limit: int | None = None) -> None:
+    """List redacted permission decisions and execution outcomes."""
+    with _client(ctx) as client:
+        _show(ctx, client.list_audit(before=before, limit=limit))
 
 
 @tasks.command("show")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator, Iterator
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import quote
 
 import httpx
@@ -128,20 +128,51 @@ class LocalApiClient:
         )
 
     def decide(
-        self, session_id: str, run_id: str, submission_id: str, call: str, approved: bool
+        self,
+        session_id: str,
+        run_id: str,
+        submission_id: str,
+        call: str,
+        approved: bool,
+        *,
+        remember: Literal["session", "always"] | None = None,
     ) -> dict[str, Any]:
+        body: dict[str, object] = {
+            "session_id": session_id,
+            "submission_id": submission_id,
+            "approved": approved,
+        }
+        if remember is not None:
+            body["remember"] = remember
         return _object(
             self.request(
                 "POST",
                 f"/v1/runs/{_segment(run_id)}/approvals/{_segment(call)}",
-                json={
-                    "session_id": session_id,
-                    "submission_id": submission_id,
-                    "approved": approved,
-                },
+                json=body,
                 timeout=httpx.Timeout(320, connect=3),
             )
         )
+
+    def list_permissions(
+        self, *, before: str | None = None, limit: int | None = None
+    ) -> dict[str, Any]:
+        params: dict[str, str | int] = {}
+        if before is not None:
+            params["before"] = before
+        if limit is not None:
+            params["limit"] = limit
+        return _object(self.request("GET", "/v1/permissions", params=params))
+
+    def revoke_permission(self, rule_id: str) -> None:
+        self.request("DELETE", f"/v1/permissions/{_segment(rule_id)}")
+
+    def list_audit(self, *, before: str | None = None, limit: int | None = None) -> dict[str, Any]:
+        params: dict[str, str | int] = {}
+        if before is not None:
+            params["before"] = before
+        if limit is not None:
+            params["limit"] = limit
+        return _object(self.request("GET", "/v1/audit", params=params))
 
     def cancel(self, session_id: str, run_id: str, submission_id: str) -> dict[str, Any]:
         return _object(

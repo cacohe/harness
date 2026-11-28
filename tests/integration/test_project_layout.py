@@ -360,6 +360,44 @@ def test_uv_manages_the_local_agent_entry_point():
     assert "dev" in config["dependency-groups"]
 
 
+def test_local_agent_docs_cover_safe_workspaces_tools_and_permissions():
+    guide = (ROOT / "docs" / "local-agent.md").read_text(encoding="utf-8")
+    readmes = (
+        (ROOT / "README.md").read_text(encoding="utf-8"),
+        (ROOT / "README.zh-CN.md").read_text(encoding="utf-8"),
+    )
+    for claim in (
+        "[[workspaces]]",
+        'workspace_id = "project"',
+        'root = "."',
+        "file_read",
+        "directory_list",
+        "workspace_search",
+        "apply_patch",
+        "git_status",
+        "run_command",
+        "harness permission list",
+        "harness permission revoke",
+        "harness audit list",
+        "--remember session",
+        "--remember always",
+        "读取操作默认允许",
+        "写入和命令操作默认需要审批",
+        "未分类操作默认拒绝",
+        "已经完成的副作用无法撤销",
+    ):
+        assert claim in guide
+    for text in (guide, *readmes):
+        assert "0.0.0.0" not in text
+        assert "sk-" not in text
+        assert 'root = "~' not in text
+        assert "shell=True" not in text
+        assert '"command": "' not in text
+    for readme in readmes:
+        assert "docs/local-agent.md" in readme
+        assert "permission" in readme.casefold()
+
+
 def test_ci_bounds_and_isolates_slow_test_suites():
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8"))
     quality = workflow["jobs"]["quality"]

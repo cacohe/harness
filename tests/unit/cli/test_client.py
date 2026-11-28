@@ -36,8 +36,68 @@ def test_cli_help_exposes_session_and_server_commands():
 
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
-    for command in ("serve", "chat", "session", "task", "approve", "deny", "cancel", "doctor"):
+    for command in (
+        "serve",
+        "chat",
+        "session",
+        "task",
+        "permission",
+        "audit",
+        "approve",
+        "deny",
+        "cancel",
+        "doctor",
+    ):
         assert command in result.output
+    assert "--remember" in CliRunner().invoke(app, ["approve", "--help"]).output
+    assert "list" in CliRunner().invoke(app, ["permission", "--help"]).output
+    assert "revoke" in CliRunner().invoke(app, ["permission", "--help"]).output
+    assert "list" in CliRunner().invoke(app, ["audit", "--help"]).output
+
+
+def test_client_sends_bounded_permission_audit_and_remembered_approval_requests():
+    from src.cli.client import LocalApiClient
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if request.url.path == "/v1/permissions":
+            return httpx.Response(200, json={"permissions": [], "next_cursor": None})
+        if request.url.path == "/v1/audit":
+            return httpx.Response(200, json={"audit": [], "next_cursor": None})
+        return httpx.Response(
+            200,
+            json={"status": "running", "tool_calls": [], "final_artifacts": []},
+        )
+
+    with LocalApiClient(8765, "test-token", transport=httpx.MockTransport(respond)) as client:
+        assert client.list_permissions(before="rule-cursor", limit=7) == {
+            "permissions": [],
+            "next_cursor": None,
+        }
+        client.revoke_permission("rule-id")
+        assert client.list_audit(before="audit-cursor", limit=5) == {
+            "audit": [],
+            "next_cursor": None,
+        }
+        client.decide(
+            "session",
+            "run",
+            "submission",
+            "call",
+            True,
+            remember="always",
+        )
+
+    assert dict(requests[0].url.params) == {"before": "rule-cursor", "limit": "7"}
+    assert requests[1].url.path == "/v1/permissions/rule-id"
+    assert dict(requests[2].url.params) == {"before": "audit-cursor", "limit": "5"}
+    assert requests[3].read().decode() == (
+        '{"session_id":"session","submission_id":"submission","approved":true,"remember":"always"}'
+    )
 
 
 def test_sse_reconnect_uses_last_delivered_cursor():
