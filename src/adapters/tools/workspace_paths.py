@@ -95,6 +95,16 @@ class WorkspacePaths:
             pending.extend((item, depth + 1) for item in reversed(directories))
         return tuple(found)
 
+    def is_visible(self, path: Path, *, directory: bool | None = None) -> bool:
+        self._check_components(path)
+        relative = self.display(path)
+        parts = PurePosixPath(relative).parts
+        if _sensitive(parts):
+            return False
+        if directory is None:
+            directory = path.is_dir()
+        return not self._ignored(relative, directory)
+
     def _ignored(self, relative: str, directory: bool) -> bool:
         return self._ignore.match_file(relative + ("/" if directory else ""))
 
