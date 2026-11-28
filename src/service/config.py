@@ -3,10 +3,12 @@ from __future__ import annotations
 import os
 import stat
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 from src.core.ids import ProfileId
+from src.core.tools.approval import validate_approval_binding
 
 _PATH_DEFAULTS = {
     "run_db": "harness.db",
@@ -41,6 +43,23 @@ class ServicePaths:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkspaceConfig:
+    workspace_id: str
+    root: Path
+
+    def __post_init__(self) -> None:
+        try:
+            validate_approval_binding("workspace", self.workspace_id)
+        except ValueError:
+            raise ValueError("Invalid workspace identity") from None
+        if type(self.root) is not type(Path()) or not self.root.is_absolute():
+            raise ValueError("Invalid workspace root")
+        metadata = _metadata(self.root)
+        if metadata is None or not stat.S_ISDIR(metadata.st_mode) or _is_link(metadata):
+            raise ValueError("Invalid workspace root")
+
+
+@dataclass(frozen=True, slots=True)
 class LocalServiceConfig:
     paths: ServicePaths
     model: str
@@ -51,6 +70,7 @@ class LocalServiceConfig:
     max_request_bytes: int = 1_048_576
     max_list_items: int = 128
     event_poll_seconds: float = 0.25
+    workspaces: tuple[WorkspaceConfig, ...] = ()
 
     def __post_init__(self) -> None:
         if self.host != "127.0.0.1":
@@ -77,6 +97,14 @@ class LocalServiceConfig:
         poll = self.event_poll_seconds
         if type(poll) not in (int, float) or not 0.01 <= poll <= 10:
             raise ValueError("Invalid event_poll_seconds")
+        if type(self.workspaces) is not tuple or any(
+            type(workspace) is not WorkspaceConfig for workspace in self.workspaces
+        ):
+            raise ValueError("Invalid workspaces")
+        identifiers = [workspace.workspace_id for workspace in self.workspaces]
+        roots = [_path_identity(workspace.root) for workspace in self.workspaces]
+        if len(set(identifiers)) != len(identifiers) or len(set(roots)) != len(roots):
+            raise ValueError("Duplicate workspace")
 
 
 def load_service_config(path: Path) -> LocalServiceConfig:
@@ -84,6 +112,7 @@ def load_service_config(path: Path) -> LocalServiceConfig:
     with path.open("rb") as source:
         data = tomllib.load(source)
     paths = data.pop("paths", {})
+    raw_workspaces = data.pop("workspaces", [])
     if data.keys() - LocalServiceConfig.__dataclass_fields__.keys():
         raise ValueError("Unknown service configuration key")
     if "model" not in data:
@@ -95,7 +124,10 @@ def load_service_config(path: Path) -> LocalServiceConfig:
         name: _data_path(base, paths.get(name, default), directory=name == "artifact_root")
         for name, default in _PATH_DEFAULTS.items()
     }
-    return LocalServiceConfig(paths=ServicePaths(**selected), **data)
+    if type(raw_workspaces) is not list:
+        raise ValueError("Invalid workspaces")
+    workspaces = tuple(_workspace(base, value) for value in raw_workspaces)
+    return LocalServiceConfig(paths=ServicePaths(**selected), workspaces=workspaces, **data)
 
 
 def _metadata(path: Path) -> os.stat_result | None:
@@ -113,12 +145,30 @@ def _data_path(base: Path, value: object, *, directory: bool) -> Path:
         metadata = _metadata(candidate)
         if metadata is None:
             continue
-        if stat.S_ISLNK(metadata.st_mode) or (
-            getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        ):
+        if _is_link(metadata):
             raise ValueError("Service paths must not traverse links")
         is_directory = candidate != target or directory
         valid = stat.S_ISDIR if is_directory else stat.S_ISREG
         if not valid(metadata.st_mode):
             raise ValueError("Service path has the wrong file type")
     return target.resolve()
+
+
+def _workspace(base: Path, value: object) -> WorkspaceConfig:
+    if type(value) is not dict or set(value) != {"workspace_id", "root"}:
+        raise ValueError("Invalid workspace configuration")
+    root = _data_path(base, value["root"], directory=True)
+    if not root.is_dir():
+        raise ValueError("Invalid workspace root")
+    return WorkspaceConfig(value["workspace_id"], root)
+
+
+def _is_link(metadata: os.stat_result) -> bool:
+    return bool(
+        stat.S_ISLNK(metadata.st_mode)
+        or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _path_identity(path: Path) -> str:
+    return os.path.normcase(unicodedata.normalize("NFC", str(path)))
