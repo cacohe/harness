@@ -21,6 +21,7 @@ _ALLOWED_ENVIRONMENT = frozenset(
     }
 )
 _BASE_ENVIRONMENT = frozenset({"COMSPEC", "PATH", "PATHEXT", "SYSTEMROOT", "TEMP", "TMP", "WINDIR"})
+_WINDOWS_NEW_PROCESS_GROUP = int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
 
 
 class RunCommandTool:
@@ -129,7 +130,7 @@ async def _execute_process(
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                creationflags=_WINDOWS_NEW_PROCESS_GROUP,
             )
         else:
             process = await asyncio.create_subprocess_exec(

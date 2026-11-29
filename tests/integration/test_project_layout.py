@@ -1,6 +1,8 @@
 import ast
 import importlib.util
 import inspect
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -358,6 +360,25 @@ def test_uv_manages_the_local_agent_entry_point():
     assert config["project"]["scripts"]["harness"] == "src.cli.main:main"
     assert config["build-system"]["build-backend"] == "setuptools.build_meta"
     assert "dev" in config["dependency-groups"]
+
+
+def test_native_command_adapter_type_checks_for_linux_ci():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "--platform",
+            "linux",
+            "src/adapters/tools/command.py",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_local_agent_docs_cover_safe_workspaces_tools_and_permissions():
