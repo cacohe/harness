@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from click.utils import strip_ansi
 
 
 def test_anonymous_health_probe_does_not_send_a_bearer_header():
@@ -49,7 +50,13 @@ def test_cli_help_exposes_session_and_server_commands():
         "doctor",
     ):
         assert command in result.output
-    assert "--remember" in CliRunner().invoke(app, ["approve", "--help"]).output
+    approve_help = CliRunner().invoke(
+        app,
+        ["approve", "--help"],
+        color=True,
+        env={"COLUMNS": "80", "FORCE_COLOR": "1", "TERM": "xterm-256color"},
+    )
+    assert "--remember" in strip_ansi(approve_help.output)
     assert "list" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "revoke" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "list" in CliRunner().invoke(app, ["audit", "--help"]).output
