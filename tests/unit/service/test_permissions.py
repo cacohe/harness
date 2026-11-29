@@ -199,6 +199,9 @@ def test_policy_defaults_reads_to_allow_and_malformed_or_unclassified_calls_to_d
             await policy.decide(supplied("file_read", '{"path":"notes/a.md"}'))
         ).effect is PolicyEffect.ALLOW
         assert (
+            await policy.decide(supplied("directory_list", '{"path":"."}'))
+        ).effect is PolicyEffect.ALLOW
+        assert (
             await policy.decide(supplied("file_read", '{"path":"../secret"}'))
         ).effect is PolicyEffect.DENY
         assert (await policy.decide(supplied("custom_tool", "{}"))).effect is PolicyEffect.DENY

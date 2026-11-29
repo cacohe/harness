@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 from pathlib import Path, PurePosixPath
 
 from src.adapters.tools.catalog import ToolCatalogEntry
@@ -141,11 +142,11 @@ class FileReadTool:
         selected = self._paths.resolve(path)
         if not selected.is_file():
             raise ValueError("File read target is invalid")
-        content, size, digest = await asyncio.to_thread(_read_file, selected, limit)
+        content, size, digest = await asyncio.to_thread(_read_file, self._paths, selected, limit)
         if b"\0" in content:
             raise ValueError("File is binary")
         try:
-            text = content.decode("utf-8", errors="strict")
+            text = _decode_file_prefix(content, truncated=size > len(content))
         except UnicodeDecodeError:
             raise ValueError("File is not UTF-8 text") from None
         return {
@@ -174,7 +175,11 @@ class DirectoryListTool:
         if not selected.is_dir():
             raise ValueError("Directory list target is invalid")
         visible = []
-        for child in sorted(selected.iterdir(), key=lambda item: item.name.casefold()):
+        scanned = 0
+        for child in selected.iterdir():
+            scanned += 1
+            if scanned > 10_000:
+                raise ValueError("Directory contains too many entries")
             metadata = child.lstat()
             if stat.S_ISLNK(metadata.st_mode) or not self._paths.is_visible(
                 child, directory=stat.S_ISDIR(metadata.st_mode)
@@ -189,6 +194,7 @@ class DirectoryListTool:
             else:
                 continue
             visible.append({"path": self._paths.display(child), "type": kind, "size_bytes": size})
+        visible.sort(key=lambda item: str(item["path"]).casefold())
         return {"entries": visible[:limit], "truncated": len(visible) > limit}
 
 
@@ -219,7 +225,9 @@ class WorkspaceSearchTool:
             if path.stat().st_size > 1_048_576:
                 continue
             try:
-                content = path.read_text(encoding="utf-8")
+                content = _read_file(self._paths, path, 1_048_576)[0].decode(
+                    "utf-8", errors="strict"
+                )
             except (OSError, UnicodeError):
                 continue
             for number, line in enumerate(content.splitlines(), start=1):
@@ -239,6 +247,7 @@ class WorkspaceSearchTool:
 class ApplyPatchTool:
     def __init__(self, paths: WorkspacePaths) -> None:
         self._paths = paths
+        self._lock = threading.Lock()
 
     async def __call__(self, arguments: dict[str, object]) -> dict[str, object]:
         _keys(arguments, required={"path", "sha256_before", "patch"}, optional=set())
@@ -254,14 +263,34 @@ class ApplyPatchTool:
             or len(patch.encode("utf-8")) > _MAX_PATCH_BYTES
         ):
             raise ValueError("Patch arguments are invalid")
-        return await asyncio.to_thread(self._apply, path, before, patch)
+        cancelled = threading.Event()
+        task = asyncio.create_task(asyncio.to_thread(self._apply, path, before, patch, cancelled))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled.set()
+            try:
+                await asyncio.shield(task)
+            except Exception:
+                pass
+            raise
 
-    def _apply(self, relative: str, before: str, patch: str) -> dict[str, object]:
+    def _apply(
+        self, relative: str, before: str, patch: str, cancelled: threading.Event
+    ) -> dict[str, object]:
+        with self._lock:
+            return self._apply_serialized(relative, before, patch, cancelled)
+
+    def _apply_serialized(
+        self, relative: str, before: str, patch: str, cancelled: threading.Event
+    ) -> dict[str, object]:
         target = self._paths.resolve(relative, for_write=True)
         existed = target.exists()
         if existed:
-            original = target.read_bytes()
-            if len(original) > _MAX_PATCHED_BYTES or b"\0" in original:
+            original, size, _ = _read_file(self._paths, target, _MAX_PATCHED_BYTES)
+            if size > _MAX_PATCHED_BYTES:
+                raise ValueError("Patch target is invalid")
+            if b"\0" in original:
                 raise ValueError("Patch target is invalid")
         else:
             original = b""
@@ -284,17 +313,29 @@ class ApplyPatchTool:
         staged = Path(temporary)
         try:
             with os.fdopen(descriptor, "wb") as output:
+                self._paths.verify_open(staged, output.fileno())
                 output.write(payload)
                 output.flush()
                 os.fsync(output.fileno())
+            if cancelled.is_set():
+                raise asyncio.CancelledError
             verified = self._paths.resolve(relative, for_write=True)
             if verified != target:
                 raise ValueError("Patch target changed")
             current_exists = target.exists()
-            current = target.read_bytes() if current_exists else b""
+            if current_exists:
+                current, current_size, _ = _read_file(self._paths, target, _MAX_PATCHED_BYTES)
+                if current_size > _MAX_PATCHED_BYTES:
+                    raise ValueError("Patch target changed")
+            else:
+                current = b""
             current_digest = hashlib.sha256(current).hexdigest() if current_exists else "missing"
             if current_digest != before:
                 raise ValueError("Patch target changed")
+            if cancelled.is_set():
+                raise asyncio.CancelledError
+            if existed:
+                os.chmod(staged, stat.S_IMODE(target.stat().st_mode))
             os.replace(staged, target)
         finally:
             try:
@@ -319,18 +360,27 @@ class GitStatusTool:
         limit = arguments.get("limit", 128)
         if type(limit) is not int or not 1 <= limit <= 1_024:
             raise ValueError("Git status limit is invalid")
+        marker = self._paths.root / ".git"
+        if not marker.is_dir() or marker.is_symlink():
+            raise ValueError("Workspace is not a Git repository root")
         result = await self._command(
             {
                 "argv": [
                     "git",
                     "-c",
                     "core.quotepath=false",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    "credential.helper=",
+                    "--no-optional-locks",
                     "status",
                     "--porcelain=v1",
                     "-z",
                     "--untracked-files=all",
                     "--no-renames",
-                ]
+                ],
+                "env": {"GIT_TERMINAL_PROMPT": "0"},
             }
         )
         if result["exit_code"] != 0 or result["truncated"]:
@@ -375,18 +425,28 @@ def _path_argument(value: object) -> str:
     return value
 
 
-def _read_file(path: Path, limit: int) -> tuple[bytes, int, str]:
+def _read_file(paths: WorkspacePaths, path: Path, limit: int) -> tuple[bytes, int, str]:
     size = path.stat().st_size
     if not 0 <= size <= _MAX_FILE_BYTES:
         raise ValueError("File is too large")
     digest = hashlib.sha256()
     content = bytearray()
     with path.open("rb") as source:
+        paths.verify_open(path, source.fileno())
         while chunk := source.read(65_536):
             digest.update(chunk)
             if len(content) < limit:
                 content.extend(chunk[: limit - len(content)])
     return bytes(content), size, digest.hexdigest()
+
+
+def _decode_file_prefix(value: bytes, *, truncated: bool) -> str:
+    try:
+        return value.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        if truncated and error.reason == "unexpected end of data":
+            return value[: error.start].decode("utf-8", errors="strict")
+        raise
 
 
 def _apply_unified_diff(original: str, patch: str, relative: str, *, create: bool) -> str:
@@ -413,7 +473,7 @@ def _apply_unified_diff(original: str, patch: str, relative: str, *, create: boo
         old_start = int(match.group(1))
         old_count = int(match.group(2) or 1)
         new_count = int(match.group(4) or 1)
-        position = max(0, old_start - 1)
+        position = old_start if old_count == 0 else old_start - 1
         if position < cursor or position > len(source):
             raise ValueError("Patch hunk is out of range")
         result.extend(source[cursor:position])

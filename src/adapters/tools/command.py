@@ -10,7 +10,15 @@ from src.adapters.tools.local import ToolReportedError
 from src.adapters.tools.workspace_paths import WorkspacePaths
 
 _ALLOWED_ENVIRONMENT = frozenset(
-    {"LANG", "LC_ALL", "NO_COLOR", "PYTHONIOENCODING", "PYTHONUTF8", "TERM"}
+    {
+        "GIT_TERMINAL_PROMPT",
+        "LANG",
+        "LC_ALL",
+        "NO_COLOR",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "TERM",
+    }
 )
 _BASE_ENVIRONMENT = frozenset({"COMSPEC", "PATH", "PATHEXT", "SYSTEMROOT", "TEMP", "TMP", "WINDIR"})
 
@@ -79,7 +87,10 @@ def _argv(value: object) -> tuple[str, ...]:
         )
     ):
         raise ValueError("Command argv is invalid")
-    return tuple(value)
+    selected = tuple(value)
+    if os.name == "nt" and Path(selected[0]).suffix.casefold() in {".bat", ".cmd"}:
+        raise ValueError("Windows command scripts are not supported")
+    return selected
 
 
 def _environment(value: object) -> dict[str, str]:
@@ -178,18 +189,15 @@ async def _drain(stream: asyncio.StreamReader, max_output_bytes: int) -> tuple[b
 
 
 def _decode(value: bytes, max_output_bytes: int) -> str:
-    decoded = value.decode("utf-8", errors="replace")
-    while len(decoded.encode("utf-8")) > max_output_bytes:
-        decoded = decoded[:-1]
-    return decoded
+    rendered = value.decode("utf-8", errors="replace").encode("utf-8")[:max_output_bytes]
+    return rendered.decode("utf-8", errors="ignore")
 
 
 async def _stop_and_drain(
     process: asyncio.subprocess.Process,
     tasks: tuple[asyncio.Task[object], ...],
 ) -> None:
-    if process.returncode is None:
-        await _terminate_tree(process)
+    await _terminate_tree(process)
     await asyncio.gather(*tasks, return_exceptions=True)
 
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from src.core.execution.errors import RunErrorCode, RunFailure
 from src.core.tools.contracts import (
+    ToolApproval,
     ToolGateway,
     ToolRequest,
     ToolResult,
@@ -28,13 +30,24 @@ class PolicyToolGateway:
             raise ValueError("Tool request is invalid")
         effect, target = await self._policy.revalidate(request)
         if effect is not PolicyEffect.ALLOW:
+            try:
+                await self._policy.audit_execution(
+                    request, target, PolicyEffect.DENY, "dispatch.denied"
+                )
+            except Exception:
+                pass
             return ToolResult(ToolResultStatus.DENIED, execution_key=request.idempotency_key)
         try:
             await self._policy.audit_execution(request, target, PolicyEffect.ALLOW, "dispatch")
         except Exception:
             return ToolResult(ToolResultStatus.DENIED, execution_key=request.idempotency_key)
         try:
-            result = snapshot_tool_result(await self._delegate.execute(request))
+            authorized = (
+                replace(request, approval=ToolApproval.APPROVED)
+                if request.approval is ToolApproval.NOT_REQUIRED
+                else request
+            )
+            result = snapshot_tool_result(await self._delegate.execute(authorized))
         except asyncio.CancelledError:
             await _audit_cancelled(self._policy, request, target)
             raise

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -354,13 +356,17 @@ def _relative_resource(value: str) -> str:
     if type(value) is not str or not value or "\0" in value or "\\" in value:
         raise ValueError("Resource path is invalid")
     path = PurePosixPath(value)
+    if value in {".", "./"}:
+        return "."
     if (
         path.is_absolute()
         or ":" in path.parts[0]
         or any(part in {"", ".", ".."} for part in path.parts)
     ):
         raise ValueError("Resource path is invalid")
-    canonical = path.as_posix()
+    canonical = unicodedata.normalize("NFC", path.as_posix())
+    if os.name == "nt":
+        canonical = canonical.casefold()
     if len(canonical.encode("utf-8")) > 4_096:
         raise ValueError("Resource path is invalid")
     return canonical
@@ -381,7 +387,10 @@ def _audit(
     rule: PermissionRule | None,
     category: str,
 ) -> PermissionAudit:
-    resource_name = PurePosixPath(target.resource).name if target.resource is not None else None
+    resource = target.resource
+    resource_name = (
+        PurePosixPath(resource).name if resource is not None and resource != "." else None
+    )
     return PermissionAudit(
         uuid4().hex,
         value.profile_id.value,

@@ -110,7 +110,15 @@ async def create_local_service(
                 frozenset({"application/json", "text/plain", "application/octet-stream"}),
             ),
         )
-        workspace_paths = tuple(WorkspacePaths(workspace) for workspace in config.workspaces)
+        protected_paths = (
+            paths.run_db,
+            paths.tool_db,
+            paths.control_db,
+            paths.artifact_root,
+        )
+        workspace_paths = tuple(
+            WorkspacePaths(workspace, protected=protected_paths) for workspace in config.workspaces
+        )
         entries = workspace_entries(workspace_paths)
         policy = PersistentPermissionPolicy(store, profile_id=config.profile_id)
         selected_tools = dependencies.tools

@@ -9,17 +9,38 @@ import pathspec
 
 from src.service.config import WorkspaceConfig
 
-_SENSITIVE_PARTS = frozenset({".git", ".ssh", ".gnupg", ".aws"})
+_SENSITIVE_PARTS = frozenset(
+    {
+        ".git",
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".azure",
+        ".docker",
+        ".kube",
+        ".npmrc",
+        ".pypirc",
+        "credentials",
+        "login data",
+    }
+)
 
 
 class WorkspacePaths:
-    def __init__(self, workspace: WorkspaceConfig) -> None:
+    def __init__(self, workspace: WorkspaceConfig, *, protected: tuple[Path, ...] = ()) -> None:
         if type(workspace) is not WorkspaceConfig:
             raise ValueError("Workspace configuration is invalid")
         self.workspace_id = workspace.workspace_id
         self.root = workspace.root.resolve(strict=True)
+        if _sensitive(tuple(self.root.parts)):
+            raise ValueError("Workspace root is sensitive")
         self._root_identity = _identity(self.root)
         self._ignore = _ignore_spec(self.root)
+        self._protected = tuple(
+            _identity(path.resolve(strict=False))
+            for path in protected
+            if _within(path.resolve(strict=False), self.root)
+        )
 
     def resolve(self, relative: str, *, for_write: bool = False) -> Path:
         parts = _relative_parts(relative)
@@ -35,6 +56,7 @@ class WorkspacePaths:
                 raise ValueError("Workspace path does not exist")
             resolved = candidate.resolve(strict=True)
         self._check_containment(resolved)
+        self._check_visible(resolved, parts, for_write=for_write)
         return resolved
 
     def display(self, path: Path) -> str:
@@ -55,6 +77,16 @@ class WorkspacePaths:
             actual.append(selected)
             current /= selected
         return PurePosixPath(*actual).as_posix()
+
+    def verify_open(self, path: Path, descriptor: int) -> None:
+        if not isinstance(path, Path) or type(descriptor) is not int:
+            raise ValueError("Workspace file handle is invalid")
+        self._check_components(path)
+        opened = os.fstat(descriptor)
+        current = os.stat(path, follow_symlinks=False)
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+            raise ValueError("Workspace path changed during open")
+        self._check_containment(path.resolve(strict=True))
 
     def walk(
         self, relative: str = ".", *, max_files: int = 1_000, max_depth: int = 20
@@ -77,13 +109,13 @@ class WorkspacePaths:
                 raise ValueError("Workspace directory cannot be read") from None
             directories: list[Path] = []
             for child in children:
+                metadata = child.lstat()
+                if _is_link(metadata):
+                    continue
                 self._check_components(child)
                 relative_path = self.display(child)
                 parts = PurePosixPath(relative_path).parts
-                if _sensitive(parts) or self._ignored(relative_path, child.is_dir()):
-                    continue
-                metadata = child.lstat()
-                if _is_link(metadata):
+                if not self.is_visible(child, directory=stat.S_ISDIR(metadata.st_mode)):
                     continue
                 if stat.S_ISREG(metadata.st_mode):
                     found.append(child.resolve(strict=True))
@@ -96,14 +128,14 @@ class WorkspacePaths:
         return tuple(found)
 
     def is_visible(self, path: Path, *, directory: bool | None = None) -> bool:
-        self._check_components(path)
-        relative = self.display(path)
-        parts = PurePosixPath(relative).parts
-        if _sensitive(parts):
+        try:
+            self._check_components(path)
+            relative = self.display(path)
+            parts = PurePosixPath(relative).parts
+            self._check_visible(path, parts, for_write=False, directory=directory)
+        except ValueError:
             return False
-        if directory is None:
-            directory = path.is_dir()
-        return not self._ignored(relative, directory)
+        return True
 
     def _ignored(self, relative: str, directory: bool) -> bool:
         return self._ignore.match_file(relative + ("/" if directory else ""))
@@ -115,6 +147,30 @@ class WorkspacePaths:
             raise ValueError("Workspace path escapes its root") from None
         if common != self._root_identity:
             raise ValueError("Workspace path escapes its root")
+
+    def _check_visible(
+        self,
+        path: Path,
+        parts: tuple[str, ...],
+        *,
+        for_write: bool,
+        directory: bool | None = None,
+    ) -> None:
+        identity = _identity(path)
+        if any(
+            identity == protected or os.path.commonpath((protected, identity)) == protected
+            for protected in self._protected
+        ):
+            raise ValueError("Workspace path is protected")
+        if _sensitive(parts):
+            raise ValueError("Workspace path is sensitive")
+        for index in range(1, len(parts) + 1):
+            relative = PurePosixPath(*parts[:index]).as_posix()
+            is_directory = index < len(parts) or (
+                directory if directory is not None else path.is_dir() and not for_write
+            )
+            if self._ignored(relative, bool(is_directory)):
+                raise ValueError("Workspace path is ignored")
 
     def _check_components(self, candidate: Path) -> None:
         self._check_containment(candidate)
@@ -184,6 +240,13 @@ def _relative_to(path: Path, root: Path) -> Path:
 
 def _identity(path: Path) -> str:
     return os.path.normcase(unicodedata.normalize("NFC", os.path.abspath(path)))
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath((_identity(path), _identity(root))) == _identity(root)
+    except ValueError:
+        return False
 
 
 def _text_identity(value: str) -> str:

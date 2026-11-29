@@ -139,6 +139,24 @@ def test_apply_patch_rejects_multiple_files_and_wrong_header(tmp_path):
         )
 
 
+def test_apply_patch_inserts_after_zero_length_old_hunk(tmp_path):
+    existing = tmp_path / "note.txt"
+    existing.write_text("first\nsecond\n", encoding="utf-8")
+    digest = hashlib.sha256(existing.read_bytes()).hexdigest()
+    patch = """--- a/note.txt
++++ b/note.txt
+@@ -1,0 +2,1 @@
++between
+"""
+
+    invoke(
+        tools(tmp_path)["apply_patch"],
+        {"path": "note.txt", "sha256_before": digest, "patch": patch},
+    )
+
+    assert existing.read_text(encoding="utf-8") == "first\nbetween\nsecond\n"
+
+
 def test_git_status_returns_bounded_relative_porcelain_entries(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "untracked file.txt").write_text("x", encoding="utf-8")

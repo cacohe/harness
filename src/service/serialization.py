@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import PurePosixPath, PureWindowsPath
+
 from src.core.artifacts.contracts import ArtifactRef
 from src.core.execution.events import JsonValue
 from src.core.execution.state import RunState, ToolCallState
@@ -22,10 +25,33 @@ def _tool_view(call: ToolCallState) -> dict[str, JsonValue]:
     return {
         "tool_call_id": call.tool_call_id,
         "name": call.request.name,
+        "approval_scope": call.request.approval_scope,
+        "workspace_id": call.request.workspace_id,
+        "approval_preview": _approval_preview(call),
         "requires_approval": call.requires_approval,
         "approved": approval.approved if approval is not None else None,
         "settled": call.settled,
     }
+
+
+def _approval_preview(call: ToolCallState) -> dict[str, JsonValue] | None:
+    if not call.requires_approval:
+        return None
+    try:
+        arguments = json.loads(call.request.arguments_json)
+    except (TypeError, ValueError):
+        return None
+    if type(arguments) is not dict:
+        return None
+    name = call.request.name.rsplit("__", 1)[-1]
+    if name == "apply_patch" and type(arguments.get("path")) is str:
+        return {"operation": "write", "resource": arguments["path"]}
+    if name == "run_command":
+        argv = arguments.get("argv")
+        if type(argv) is list and argv and type(argv[0]) is str:
+            family = PureWindowsPath(argv[0]).name or PurePosixPath(argv[0]).name
+            return {"operation": "command", "command_family": family.casefold()}
+    return {"operation": "unclassified"}
 
 
 def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:

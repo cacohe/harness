@@ -362,7 +362,7 @@ class SQLiteControlStore:
             if before is not None:
                 cursor = """AND (created_at, rule_id) < (
                     SELECT created_at, rule_id FROM permission_rules
-                    WHERE rule_id = ? AND profile_id = ? AND revoked_at IS NULL
+                    WHERE rule_id = ? AND profile_id = ?
                 )"""
                 values.extend((before, profile_id))
             rows = db.execute(
@@ -558,23 +558,45 @@ def _permission_rule(row: tuple[Any, ...]) -> PermissionRule:
 def _matching_rules(
     db: sqlite3.Connection, profile_id: str, session_id: str, target: PolicyTarget
 ) -> tuple[PermissionRule, ...]:
+    malformed = db.execute(
+        """SELECT 1 FROM permission_rules
+        WHERE profile_id = ? AND revoked_at IS NULL AND (
+            (resource IS NOT NULL AND (
+                resource = '' OR resource LIKE '/%' OR instr(resource, '\\') > 0
+                OR resource = '..' OR resource LIKE '../%' OR resource LIKE '%/../%'
+            ))
+            OR (command_family IS NOT NULL AND (
+                command_family = '' OR length(command_family) > 128
+            ))
+        ) LIMIT 1""",
+        (profile_id,),
+    ).fetchone()
+    if malformed is not None:
+        raise ControlStoreError
     rows = tuple(
         db.execute(
             f"""SELECT {_RULE_COLUMNS} FROM permission_rules
             WHERE profile_id = ? AND revoked_at IS NULL
+                AND tool_name = ? AND operation = ? AND workspace_id = ?
+                AND resource IS ? AND command_family IS ?
+                AND (session_id IS NULL OR session_id = ?)
             ORDER BY CASE effect WHEN 'deny' THEN 0 ELSE 1 END,
-                created_at DESC, rule_id DESC LIMIT ?""",
-            (profile_id, _MAX_PERMISSION_RULES + 1),
+                created_at DESC, rowid DESC LIMIT ?""",
+            (
+                profile_id,
+                target.tool_name,
+                target.operation.value,
+                target.workspace_id,
+                target.resource,
+                target.command_family,
+                session_id,
+                _MAX_PERMISSION_RULES + 1,
+            ),
         )
     )
     if len(rows) > _MAX_PERMISSION_RULES:
         raise ControlStoreError
-    rules = tuple(_permission_rule(row) for row in rows)
-    return tuple(
-        rule
-        for rule in rules
-        if (rule.session_id is None or rule.session_id == session_id) and rule.target == target
-    )
+    return tuple(_permission_rule(row) for row in rows)
 
 
 def _audit_values(audit: PermissionAudit) -> tuple[object, ...]:

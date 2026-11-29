@@ -1,7 +1,15 @@
 import asyncio
+import json
 
 from src.core.context.model import ModelResponse, ModelToolCall
+from src.core.tools.policy import PolicyEffect
 from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
+from src.service.permissions import (
+    OperationClass,
+    PermissionLifetime,
+    PermissionRule,
+    PolicyTarget,
+)
 
 
 def test_service_restart_reopens_existing_session_and_replays_submission(tmp_path):
@@ -105,5 +113,65 @@ def test_service_composes_persistent_policy_and_workspace_tools_across_restart(t
             assert audit == first_audit
         finally:
             await reopened.close()
+
+    asyncio.run(scenario())
+
+
+def test_remembered_write_dispatches_through_real_local_gateway(tmp_path):
+    from src.service.composition import ServiceDependencies, create_local_service
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class Model:
+        calls = 0
+
+        async def complete(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                patch = "--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1,1 @@\n+ok\n"
+                arguments = json.dumps(
+                    {"path": "created.txt", "sha256_before": "missing", "patch": patch},
+                    separators=(",", ":"),
+                )
+                return ModelResponse(
+                    tool_calls=(ModelToolCall("patch-call", "apply_patch", arguments),)
+                )
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            await service.store.add_rule(
+                PermissionRule(
+                    "remembered",
+                    "default",
+                    PolicyEffect.ALLOW,
+                    PermissionLifetime.ALWAYS,
+                    PolicyTarget(
+                        "apply_patch",
+                        OperationClass.WRITE,
+                        "project",
+                        resource="created.txt",
+                    ),
+                    "2026-11-29T00:00:00Z",
+                )
+            )
+            session = await service.create_session()
+            state = await service.submit(session.session_id, "create", "submission")
+            assert state.final_text == "done"
+            assert (workspace / "created.txt").read_text(encoding="utf-8") == "ok\n"
+        finally:
+            await service.close()
 
     asyncio.run(scenario())

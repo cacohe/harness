@@ -145,6 +145,7 @@ def test_approved_ask_executes_and_audits_redacted_outcome(tmp_path):
 
         assert result.status is ToolResultStatus.SUCCESS
         assert len(delegate.requests) == 1
+        assert delegate.requests[0].approval is ToolApproval.APPROVED
         audit = await store.list_audit("profile", limit=10)
         assert {item.category for item in audit} >= {
             "decision",

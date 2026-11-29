@@ -77,6 +77,23 @@ def test_walk_respects_gitignore_agentignore_depth_and_file_limit(tmp_path):
 
     assert shallow == (".agentignore", ".gitignore", "visible/a.txt", "visible/b.txt")
     assert bounded == (".agentignore",)
+    with pytest.raises(ValueError):
+        paths.resolve("ignored.txt")
+    with pytest.raises(ValueError):
+        paths.resolve("private/secret.txt")
+
+
+def test_protected_service_data_is_not_visible_inside_workspace(tmp_path):
+    protected = tmp_path / ".harness-local"
+    protected.mkdir()
+    (protected / "artifact.txt").write_text("private", encoding="utf-8")
+    paths = WorkspacePaths(WorkspaceConfig("project", tmp_path.resolve()), protected=(protected,))
+
+    with pytest.raises(ValueError):
+        paths.resolve(".harness-local/artifact.txt")
+    assert ".harness-local/artifact.txt" not in {
+        paths.display(item) for item in paths.walk(max_files=10)
+    }
 
 
 def test_workspace_identity_and_display_use_canonical_windows_path_semantics(tmp_path):
