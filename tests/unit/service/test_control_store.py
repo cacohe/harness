@@ -110,7 +110,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (3,)
+            assert db.execute("PRAGMA user_version").fetchone() == (4,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -118,5 +118,47 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
                 "SELECT name FROM sqlite_master WHERE name = 'permission_audit'"
             ).fetchone() == ("permission_audit",)
         await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_authority(
+    tmp_path,
+):
+    from src.service.control_store import SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP INDEX permission_rules_match")
+            db.execute("ALTER TABLE permission_rules DROP COLUMN command_digest")
+            db.execute(
+                """CREATE INDEX permission_rules_match ON permission_rules(
+                    profile_id, tool_name, operation, workspace_id,
+                    resource, command_family, revoked_at
+                )"""
+            )
+            db.execute("PRAGMA user_version = 3")
+            db.execute(
+                """INSERT INTO permission_rules VALUES (
+                    'legacy-command', 'default', 'allow', 'always', NULL,
+                    'run_command', 'command', 'project', NULL, 'git',
+                    '2026-11-28T00:00:00Z', NULL
+                )"""
+            )
+
+        await store.open()
+        assert await store.list_rules("default", limit=10) == ()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (4,)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
+            assert "command_digest" in columns
+            assert db.execute(
+                "SELECT revoked_at FROM permission_rules WHERE rule_id = 'legacy-command'"
+            ).fetchone()[0] is not None
 
     asyncio.run(scenario())

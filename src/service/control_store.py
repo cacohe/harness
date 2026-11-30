@@ -30,7 +30,7 @@ _EVENT_COLUMNS = (
 )
 _RULE_COLUMNS = (
     "rule_id, profile_id, effect, lifetime, session_id, tool_name, operation, "
-    "workspace_id, resource, command_family, created_at"
+    "workspace_id, resource, command_family, command_digest, created_at"
 )
 _AUDIT_COLUMNS = (
     "audit_id, profile_id, session_id, run_id, tool_call_id, effect, operation, "
@@ -157,12 +157,14 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3):
+            elif version not in (1, 2, 3, 4):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
             if version < 3:
                 db.executescript(_PERMISSION_SCHEMA)
+            if version < 4:
+                db.executescript(_COMMAND_DIGEST_SCHEMA)
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
@@ -338,7 +340,7 @@ class SQLiteControlStore:
         def write(db: sqlite3.Connection) -> PermissionRule:
             row = db.execute(
                 f"""INSERT INTO permission_rules ({_RULE_COLUMNS}, revoked_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
                 RETURNING {_RULE_COLUMNS}""",
                 _rule_values(rule),
             ).fetchone()
@@ -529,6 +531,7 @@ def _rule_values(rule: PermissionRule) -> tuple[object, ...]:
         target.workspace_id,
         target.resource,
         target.command_family,
+        target.command_digest,
         rule.created_at,
     )
 
@@ -541,6 +544,7 @@ def _permission_rule(row: tuple[Any, ...]) -> PermissionRule:
             row[7],
             resource=row[8],
             command_family=row[9],
+            command_digest=row[10],
         )
         return PermissionRule(
             row[0],
@@ -548,7 +552,7 @@ def _permission_rule(row: tuple[Any, ...]) -> PermissionRule:
             PolicyEffect(row[2]),
             PermissionLifetime(row[3]),
             target,
-            row[10],
+            row[11],
             session_id=row[4],
         )
     except (IndexError, TypeError, ValueError):
@@ -568,6 +572,16 @@ def _matching_rules(
             OR (command_family IS NOT NULL AND (
                 command_family = '' OR length(command_family) > 128
             ))
+            OR (command_digest IS NOT NULL AND (
+                length(command_digest) != 64
+                OR command_digest != lower(command_digest)
+                OR command_digest GLOB '*[^0-9a-f]*'
+            ))
+            OR (operation = 'command' AND command_digest IS NULL)
+            OR (operation = 'command' AND command_family IS NULL)
+            OR (operation != 'command' AND (
+                command_family IS NOT NULL OR command_digest IS NOT NULL
+            ))
         ) LIMIT 1""",
         (profile_id,),
     ).fetchone()
@@ -578,7 +592,7 @@ def _matching_rules(
             f"""SELECT {_RULE_COLUMNS} FROM permission_rules
             WHERE profile_id = ? AND revoked_at IS NULL
                 AND tool_name = ? AND operation = ? AND workspace_id = ?
-                AND resource IS ? AND command_family IS ?
+                AND resource IS ? AND command_family IS ? AND command_digest IS ?
                 AND (session_id IS NULL OR session_id = ?)
             ORDER BY CASE effect WHEN 'deny' THEN 0 ELSE 1 END,
                 created_at DESC, rowid DESC LIMIT ?""",
@@ -589,6 +603,7 @@ def _matching_rules(
                 target.workspace_id,
                 target.resource,
                 target.command_family,
+                target.command_digest,
                 session_id,
                 _MAX_PERMISSION_RULES + 1,
             ),
@@ -719,5 +734,20 @@ CREATE INDEX permission_audit_order ON permission_audit(
     profile_id, created_at DESC, audit_id DESC
 );
 PRAGMA user_version = 3;
+COMMIT;
+"""
+
+_COMMAND_DIGEST_SCHEMA = """
+BEGIN IMMEDIATE;
+ALTER TABLE permission_rules ADD COLUMN command_digest TEXT;
+UPDATE permission_rules
+SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+WHERE operation = 'command' AND revoked_at IS NULL;
+DROP INDEX permission_rules_match;
+CREATE INDEX permission_rules_match ON permission_rules(
+    profile_id, tool_name, operation, workspace_id, resource,
+    command_family, command_digest, revoked_at
+);
+PRAGMA user_version = 4;
 COMMIT;
 """

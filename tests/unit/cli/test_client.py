@@ -57,6 +57,7 @@ def test_cli_help_exposes_session_and_server_commands():
         env={"COLUMNS": "80", "FORCE_COLOR": "1", "TERM": "xterm-256color"},
     )
     assert "--remember" in strip_ansi(approve_help.output)
+    assert "exact argv" in strip_ansi(approve_help.output)
     assert "list" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "revoke" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "list" in CliRunner().invoke(app, ["audit", "--help"]).output

@@ -11,6 +11,7 @@ from src.service.permissions import (
     PermissionRule,
     PersistentPermissionPolicy,
     PolicyTarget,
+    classify_policy_input,
 )
 
 AT = "2026-11-28T00:00:00Z"
@@ -23,6 +24,7 @@ def target(*, resource=None, command_family=None):
         "workspace",
         resource=resource,
         command_family=command_family,
+        command_digest="0" * 64 if command_family else None,
     )
 
 
@@ -205,6 +207,44 @@ def test_policy_defaults_reads_to_allow_and_malformed_or_unclassified_calls_to_d
             await policy.decide(supplied("file_read", '{"path":"../secret"}'))
         ).effect is PolicyEffect.DENY
         assert (await policy.decide(supplied("custom_tool", "{}"))).effect is PolicyEffect.DENY
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def _command_input(argv):
+    return ToolPolicyInput(
+        ProfileId("profile"),
+        SessionId("session"),
+        RunId("run"),
+        "call",
+        "run_command",
+        __import__("json").dumps({"argv": argv}, separators=(",", ":")),
+        "command",
+        "workspace",
+    )
+
+
+def test_command_policy_target_binds_the_complete_argv():
+    status = classify_policy_input(_command_input(["git", "status"]))
+    clean = classify_policy_input(_command_input(["git", "clean", "-fd"]))
+
+    assert status.command_family == clean.command_family == "git"
+    assert status != clean
+
+
+def test_remembered_command_does_not_allow_other_argv_in_same_family(tmp_path):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        status = classify_policy_input(_command_input(["git", "status"]))
+        await store.add_rule(rule("git-status", PolicyEffect.ALLOW, selected=status))
+        policy = PersistentPermissionPolicy(store)
+
+        assert (await policy.decide(_command_input(["git", "status"]))).effect is PolicyEffect.ALLOW
+        assert (
+            await policy.decide(_command_input(["git", "clean", "-fd"]))
+        ).effect is PolicyEffect.ASK
         await store.close()
 
     asyncio.run(scenario())

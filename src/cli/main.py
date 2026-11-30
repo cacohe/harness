@@ -275,7 +275,7 @@ def approve(
     call: str,
     remember: Annotated[
         str | None,
-        typer.Option(help="Remember this exact call target for session or always."),
+        typer.Option(help="Remember this exact argv or file target for session or always."),
     ] = None,
 ) -> None:
     """Approve a pending tool call."""

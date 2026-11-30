@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -199,6 +200,13 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
         )
         return ModelResponse(tool_calls=(ModelToolCall(identifier, "apply_patch", arguments),))
 
+    def command_call(identifier):
+        arguments = json.dumps(
+            {"argv": [sys.executable, "-c", "print('secret-command-argument')"]},
+            separators=(",", ":"),
+        )
+        return ModelResponse(tool_calls=(ModelToolCall(identifier, "run_command", arguments),))
+
     class Model:
         calls = 0
 
@@ -208,6 +216,8 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
                 return patch_call("deny-call", "denied.txt")
             if self.calls == 3:
                 return patch_call("allow-call", "allowed.txt")
+            if self.calls == 5:
+                return command_call("command-call")
             return ModelResponse("done")
 
     async def start(client, message, submission):
@@ -341,6 +351,27 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
                 endpoint = f"/v1/permissions/{allow_rule['rule_id']}"
                 assert (await client.delete(endpoint)).status_code == 204
                 assert (await client.delete(endpoint)).status_code == 204
+
+                command_session, command = await start(
+                    client, "command", "command-submission"
+                )
+                command_rule = await client.post(
+                    "/v1/permissions",
+                    json={
+                        "session_id": command_session,
+                        "run_id": command["run_id"],
+                        "submission_id": "command-submission",
+                        "tool_call_id": "command-call",
+                        "effect": "allow",
+                        "lifetime": "always",
+                    },
+                )
+                assert command_rule.status_code == 201
+                assert command_rule.json()["target"]["command_family"].startswith("python")
+                assert "command_digest" not in command_rule.text
+                assert "secret-command-argument" not in command_rule.text
+                stored = b"".join(path.read_bytes() for path in tmp_path.glob("control.db*"))
+                assert b"secret-command-argument" not in stored
         finally:
             await service.close()
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,7 @@ class PolicyTarget:
     workspace_id: str
     resource: str | None = None
     command_family: str | None = None
+    command_digest: str | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -53,14 +55,21 @@ class PolicyTarget:
         if self.resource is not None and _relative_resource(self.resource) != self.resource:
             raise ValueError("Permission target is invalid")
         family = self.command_family
+        digest = self.command_digest
         if family is not None and (
             type(family) is not str or not _COMMAND_FAMILY.fullmatch(family)
         ):
             raise ValueError("Permission target is invalid")
-        if self.operation is OperationClass.COMMAND and family is None:
-            raise ValueError("Command permission target requires a command family")
-        if self.operation is not OperationClass.COMMAND and family is not None:
-            raise ValueError("Non-command target cannot carry a command family")
+        if self.operation is OperationClass.COMMAND and (
+            family is None
+            or type(digest) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            raise ValueError("Command permission target requires an exact command digest")
+        if self.operation is not OperationClass.COMMAND and (
+            family is not None or digest is not None
+        ):
+            raise ValueError("Non-command target cannot carry command fields")
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,18 +319,22 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
         resource = _argument_resource(arguments, required=True)
         operation = OperationClass.READ
         family = None
+        digest = None
     elif base_name == "workspace_search":
         resource = _argument_resource(arguments, required=False)
         operation = OperationClass.READ
         family = None
+        digest = None
     elif base_name in {"git_status", "read_artifact", "load_skill"}:
         resource = None
         operation = OperationClass.READ
         family = None
+        digest = None
     elif base_name == "apply_patch":
         resource = _argument_resource(arguments, required=True)
         operation = OperationClass.WRITE
         family = None
+        digest = None
     elif base_name == "run_command":
         argv = arguments.get("argv")
         if (
@@ -338,9 +351,11 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
             raise ValueError("Command family is invalid")
         resource = None
         operation = OperationClass.COMMAND
+        canonical = json.dumps(argv, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     else:
         raise ValueError("Tool is unclassified")
-    return PolicyTarget(name, operation, value.workspace_id, resource, family)
+    return PolicyTarget(name, operation, value.workspace_id, resource, family, digest)
 
 
 def _argument_resource(arguments: dict[object, object], *, required: bool) -> str | None:

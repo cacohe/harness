@@ -40,7 +40,8 @@ CLI 使用 Windows 凭据管理器中同一 profile 的本地 API 令牌。服�
 `session resume` 继续查看。需要停止具体运行时，使用
 `harness cancel SESSION_ID RUN_ID SUBMISSION_ID`。待审批操作可在交互中批准或拒绝，
 也可调用 `harness approve SESSION_ID RUN_ID SUBMISSION_ID CALL_ID` 或对应的 `deny`。
-使用 `--remember session` 只在当前会话记住该调用的精确目标；使用 `--remember always`
+使用 `--remember session` 只在当前会话记住该调用的精确目标；命令权限绑定完整 argv
+的不可逆摘要，而不是整个可执行文件族。使用 `--remember always`
 为当前 profile 持久记住。规则从待审批调用派生，CLI 不接受任意路径或命令字符串作为规则。
 
 ## 本地工具与权限
