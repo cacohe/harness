@@ -1,0 +1,167 @@
+import asyncio
+import sqlite3
+from contextlib import closing
+
+import pytest
+from src.application.observability import Observation
+
+
+def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        stamp = "2026-11-28T00:00:00Z"
+        record = SessionRecord("old", "default", "Existing", stamp, stamp)
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.upsert_session(record)
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE permission_audit")
+            db.execute("DROP TABLE permission_rules")
+            db.execute("DROP TABLE archived_sessions")
+            db.execute("PRAGMA user_version = 1")
+        await store.open()
+        assert await store.get_session("old") == record
+        assert not await store.set_archived("old", "other", archived=True)
+        assert await store.set_archived("old", "default", archived=True)
+        await store.close()
+
+        reopened = SQLiteControlStore(path)
+        await reopened.open()
+        assert await reopened.get_session("old") is None
+        assert await reopened.list_sessions(limit=1, archived=True) == (record,)
+        assert await reopened.set_archived("old", "default", archived=False)
+        assert await reopened.get_session("old") == record
+        await reopened.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_persists_sessions_and_exclusive_event_cursor(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        old = SessionRecord("old", "default", None, "2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z")
+        new = SessionRecord("new", "default", "New", "2026-11-28T00:00:00Z", "2026-11-28T00:00:01Z")
+        assert await store.upsert_session(old) == old
+        assert await store.upsert_session(new) == new
+        first = Observation("submission.accepted", "new", "run", "running", 1, 1)
+        second = Observation("run.advanced", "new", "run", "completed", 2, 2)
+        await store.observe(first)
+        await store.observe(first)
+        (event,) = await store.read_events(run_id="run", after_id=0, limit=10)
+        await store.observe(second)
+        await store.close()
+
+        reopened = SQLiteControlStore(path)
+        await reopened.open()
+        assert await reopened.list_sessions(limit=1) == (new,)
+        assert await reopened.list_sessions(limit=2, before=new.session_id) == (old,)
+        a, b = await asyncio.gather(
+            reopened.read_events(run_id="run", after_id=event.event_id, limit=10),
+            reopened.read_events(run_id="run", after_id=event.event_id, limit=10),
+        )
+        assert a == b
+        assert len(a) == 1 and a[0].status == "completed"
+        assert await reopened.delete_session("old")
+        assert not await reopened.delete_session("old")
+        await reopened.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_rejects_corrupt_rows_without_echoing_them(tmp_path):
+    from src.service.control_store import ControlStoreError, SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        at = "2026-11-28T00:00:00Z"
+        await store.upsert_session(SessionRecord("old", "default", None, at, at))
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE sessions SET updated_at = ?", ("private-corrupt-value",))
+        with pytest.raises(ControlStoreError) as error:
+            await store.list_sessions(limit=1)
+        assert "private-corrupt-value" not in str(error.value)
+        assert str(path) not in str(error.value)
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
+    from src.service.control_store import SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TABLE permission_audit")
+            db.execute("DROP TABLE permission_rules")
+            db.execute("PRAGMA user_version = 2")
+
+        await store.open()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (4,)
+            assert db.execute(
+                "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
+            ).fetchone() == ("permission_rules",)
+            assert db.execute(
+                "SELECT name FROM sqlite_master WHERE name = 'permission_audit'"
+            ).fetchone() == ("permission_audit",)
+        await store.close()
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_authority(
+    tmp_path,
+):
+    from src.service.control_store import SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP INDEX permission_rules_match")
+            db.execute("ALTER TABLE permission_rules DROP COLUMN command_digest")
+            db.execute(
+                """CREATE INDEX permission_rules_match ON permission_rules(
+                    profile_id, tool_name, operation, workspace_id,
+                    resource, command_family, revoked_at
+                )"""
+            )
+            db.execute("PRAGMA user_version = 3")
+            db.execute(
+                """INSERT INTO permission_rules VALUES (
+                    'legacy-command', 'default', 'allow', 'always', NULL,
+                    'run_command', 'command', 'project', NULL, 'git',
+                    '2026-11-28T00:00:00Z', NULL
+                )"""
+            )
+
+        await store.open()
+        assert await store.list_rules("default", limit=10) == ()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (4,)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
+            assert "command_digest" in columns
+            assert (
+                db.execute(
+                    "SELECT revoked_at FROM permission_rules WHERE rule_id = 'legacy-command'"
+                ).fetchone()[0]
+                is not None
+            )
+
+    asyncio.run(scenario())

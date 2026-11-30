@@ -23,6 +23,12 @@ The Harness does not read environment variables implicitly, nor does Core choose
 
 ## Async API and Explicit Composition
 
+For the Windows loopback service and CLI, see the [local agent guide](docs/local-agent.md).
+The single-machine service can expose bounded Native workspace tools from explicit trusted roots,
+with persistent permission rules, redacted audit records, execution-time revalidation, and CLI
+commands for listing or revoking permissions. No workspace tools are exposed when no workspace is
+configured.
+
 ```python
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

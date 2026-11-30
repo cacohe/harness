@@ -24,6 +24,10 @@ Harness 不隐式读取环境变量，也不在 Core 中选择模型、数据库
 
 ## 异步 API 与显式组合
 
+Windows 本地服务和 CLI 的安装、配置以及运行方式见 [单机服务指南](docs/local-agent.md)。
+单机服务可从显式可信根目录提供有界 Native 工作区工具，并包含持久 permission 规则、
+脱敏审计、执行前再校验，以及列出/撤销权限的 CLI。未配置工作区时不会暴露本地工作区工具。
+
 ```python
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

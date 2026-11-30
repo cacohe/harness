@@ -5,7 +5,16 @@ description = "Lean async Harness core with bounded context, durable runs, and a
 requires-python = ">=3.11"
 readme = "README.md"
 license = "MIT"
-dependencies = ["litellm"]
+dependencies = [
+    "litellm",
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "keyring>=25,<27; sys_platform == 'win32'",
+    "pathspec>=0.12,<2",
+    "rich>=13,<16",
+    "typer>=0.15,<1",
+    "uvicorn>=0.34,<1",
+]
 
 [dependency-groups]
 dev = [
@@ -15,8 +24,17 @@ dev = [
     "ruff>=0.8",
 ]
 
+[project.scripts]
+harness = "src.cli.main:main"
+
+[build-system]
+requires = ["setuptools>=68,<90"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]
+
 [tool.uv]
-package = false
 default-groups = ["dev"]
 
 [tool.pytest.ini_options]

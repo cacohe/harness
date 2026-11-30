@@ -57,6 +57,7 @@ from src.core.execution.state import RunState
 from src.core.ids import Clock, IdGenerator, ProfileId
 from src.core.persistence.journal import RunJournal
 from src.core.tools.contracts import ToolGateway, ToolSpec
+from src.core.tools.policy import ToolPolicy
 
 ContextRequestFactory = Callable[[RunState, str], ContextRequest]
 _PATH_TYPE = type(Path())
@@ -164,6 +165,7 @@ async def create_development_agent(
     owned_resources: tuple[object, ...] = (),
     observer: PostCommitObserver | None = None,
     skills: SkillProvider | None = None,
+    tool_policy: ToolPolicy | None = None,
 ) -> Agent:
     config, profile_id = _validate_composition_inputs(
         config,
@@ -181,6 +183,7 @@ async def create_development_agent(
         owned_resources=owned_resources,
         observer=observer,
         skills=skills,
+        tool_policy=tool_policy,
     )
     created: list[object] = []
     try:
@@ -222,6 +225,7 @@ async def create_development_agent(
             owned_resources=(*owned_resources, *created),
             observer=observer,
             skills=skills,
+            tool_policy=tool_policy,
             artifact_collector=(
                 cast(ArtifactGarbageCollector, selected_repository)
                 if selected_repository is not None
@@ -254,6 +258,7 @@ async def create_production_agent(
     owned_resources: tuple[object, ...] = (),
     observer: PostCommitObserver | None = None,
     skills: SkillProvider | None = None,
+    tool_policy: ToolPolicy | None = None,
 ) -> Agent:
     config, profile_id = _validate_composition_inputs(
         config,
@@ -271,6 +276,7 @@ async def create_production_agent(
         owned_resources=owned_resources,
         observer=observer,
         skills=skills,
+        tool_policy=tool_policy,
         allow_missing_tools=True,
     )
     if journal is None and config.sqlite_path is None:
@@ -382,6 +388,7 @@ async def create_production_agent(
             reserved_tools=(read_entry.spec,),
             artifact_collector=selected_collector,
             skills=skills,
+            tool_policy=tool_policy,
         )
     except BaseException as error:
         await _cleanup_and_raise(error, created)
@@ -406,6 +413,7 @@ def _compose(
     reserved_tools: tuple[ToolSpec, ...] = (),
     artifact_collector: ArtifactGarbageCollector | None = None,
     skills: SkillProvider | None = None,
+    tool_policy: ToolPolicy | None = None,
 ) -> Agent:
     bounded_journal = BoundedRunJournal(journal, config.max_serialized_run_state_bytes)
     artifact_lifecycle = ArtifactLifecycleService(
@@ -503,6 +511,7 @@ def _compose(
             context_counter=context_counter,
             skills=skills,
             skill_tool=skill_tool,
+            tool_policy=tool_policy,
         )
 
     runtime = RuntimeCoordinator(
@@ -560,6 +569,7 @@ def _validate_composition_inputs(
     owned_resources: tuple[object, ...],
     observer: PostCommitObserver | None,
     skills: SkillProvider | None,
+    tool_policy: ToolPolicy | None,
     allow_missing_tools: bool = False,
 ) -> tuple[ApplicationConfig, ProfileId]:
     if (
@@ -603,6 +613,8 @@ def _validate_composition_inputs(
         _require_methods(observer, ("observe",))
     if skills is not None:
         _require_methods(skills, ("catalog", "activate", "resolve"))
+    if tool_policy is not None:
+        _require_methods(tool_policy, ("decide",))
     return config, profile
 
 

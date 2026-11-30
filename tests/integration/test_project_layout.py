@@ -1,6 +1,8 @@
 import ast
 import importlib.util
 import inspect
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -48,6 +50,7 @@ EXPECTED_CORE_PATHS = {
     "tools/__init__.py",
     "tools/approval.py",
     "tools/contracts.py",
+    "tools/policy.py",
     "artifacts/__init__.py",
     "artifacts/contracts.py",
     "artifacts/lifecycle.py",
@@ -352,11 +355,68 @@ def test_core_gate_rejects_concrete_and_legacy_dependencies(tmp_path: Path, stat
     assert _core_violations(tmp_path)
 
 
-def test_uv_manages_a_non_packaged_project():
+def test_uv_manages_the_local_agent_entry_point():
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config["tool"]["uv"]["package"] is False
-    assert "build-system" not in config
+    assert config["project"]["scripts"]["harness"] == "src.cli.main:main"
+    assert config["build-system"]["build-backend"] == "setuptools.build_meta"
     assert "dev" in config["dependency-groups"]
+
+
+def test_native_command_adapter_type_checks_for_linux_ci():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "--platform",
+            "linux",
+            "src/adapters/tools/command.py",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_local_agent_docs_cover_safe_workspaces_tools_and_permissions():
+    guide = (ROOT / "docs" / "local-agent.md").read_text(encoding="utf-8")
+    readmes = (
+        (ROOT / "README.md").read_text(encoding="utf-8"),
+        (ROOT / "README.zh-CN.md").read_text(encoding="utf-8"),
+    )
+    for claim in (
+        "[[workspaces]]",
+        'workspace_id = "project"',
+        'root = "."',
+        "file_read",
+        "directory_list",
+        "workspace_search",
+        "apply_patch",
+        "git_status",
+        "run_command",
+        "harness permission list",
+        "harness permission revoke",
+        "harness audit list",
+        "--remember session",
+        "--remember always",
+        "读取操作默认允许",
+        "写入和命令操作默认需要审批",
+        "未分类操作默认拒绝",
+        "已经完成的副作用无法撤销",
+    ):
+        assert claim in guide
+    for text in (guide, *readmes):
+        assert "0.0.0.0" not in text
+        assert "sk-" not in text
+        assert 'root = "~' not in text
+        assert "shell=True" not in text
+        assert '"command": "' not in text
+    for readme in readmes:
+        assert "docs/local-agent.md" in readme
+        assert "permission" in readme.casefold()
 
 
 def test_ci_bounds_and_isolates_slow_test_suites():

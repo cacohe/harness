@@ -1,0 +1,396 @@
+import asyncio
+import json
+import sys
+from unittest.mock import patch
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from src.core.context.model import ModelResponse, ModelToolCall
+from src.core.execution.errors import RunErrorCode
+from src.core.persistence.journal import JournalError
+from src.service.auth import LocalAuthenticator, MemoryTokenStore
+from src.service.composition import ServiceDependencies, create_local_service
+from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
+
+
+def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
+    async def scenario():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class Model:
+            async def complete(self, request):
+                started.set()
+                await finish.wait()
+                return ModelResponse("finished after the requester left")
+
+        paths = ServicePaths(
+            tmp_path / "run.db",
+            tmp_path / "tools.db",
+            tmp_path / "control.db",
+            tmp_path / "artifacts",
+        )
+        service = await create_local_service(
+            LocalServiceConfig(paths, "test/model"), ServiceDependencies(model=Model())
+        )
+        try:
+            session = await service.create_session()
+            state = await service.start_submission(session.session_id, "test", "submission")
+            await asyncio.wait_for(started.wait(), 5)
+            assert not state.status.terminal
+            with pytest.raises(JournalError):
+                await service.set_session_archived(session.session_id, archived=True)
+            waiter = asyncio.create_task(
+                service.start_submission(session.session_id, "test", "submission")
+            )
+            await asyncio.sleep(0)
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
+            finish.set()
+            async with asyncio.timeout(5):
+                while service.submitting(session.session_id, "submission"):
+                    await asyncio.sleep(0.01)
+            final = await service.current_run(session.session_id)
+            assert final is not None
+            assert final.run_id == state.run_id
+            assert final.final_text == "finished after the requester left"
+        finally:
+            finish.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
+    from src.service.api import create_app
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("a" * 70_000)
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=8765),
+            max_request_bytes=1024,
+            max_list_items=128,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                assert (await client.get("/v1/health")).json() == {"status": "ok"}
+                assert (await client.get("/v1/sessions")).status_code == 401
+                client.headers["Authorization"] = f"Bearer {token}"
+                response = await client.get(
+                    "/v1/sessions", headers={"Origin": "https://remote.test"}
+                )
+                assert response.status_code == 403
+                response = await client.post("/v1/sessions", content=b"x" * 1025)
+                assert response.status_code == 413
+                response = await client.post("/v1/sessions", json={"title": "work"})
+                assert response.status_code == 201
+                session = response.json()["session_id"]
+                url = f"/v1/sessions/{session}/messages"
+                body = {"message": "hello", "submission_id": "replay"}
+                first = await client.post(url, json=body)
+                assert first.status_code in (200, 202)
+                duplicate = await client.post(url, json=body)
+                assert duplicate.status_code in (200, 202)
+                run = first.json()["run_id"]
+                assert duplicate.json()["run_id"] == run
+                response = await client.get(
+                    f"/v1/runs/{run}", params={"session_id": session, "submission_id": "replay"}
+                )
+                assert response.status_code == 200
+                assert response.json()["run_id"] == run
+                params = {"session_id": session, "submission_id": "replay"}
+                stream = await client.get(f"/v1/runs/{run}/events", params=params)
+                assert stream.status_code == 200
+                assert "event: submission.accepted" in stream.text
+                ids = [
+                    line.removeprefix("id: ")
+                    for line in stream.text.splitlines()
+                    if line.startswith("id: ")
+                ]
+                assert ids
+                replay = await client.get(
+                    f"/v1/runs/{run}/events", params=params, headers={"Last-Event-ID": ids[-1]}
+                )
+                assert "id:" not in replay.text
+                finished = await client.get(f"/v1/runs/{run}", params=params)
+                empty_session = (await client.post("/v1/sessions", json={})).json()["session_id"]
+                recent = await client.get("/v1/tasks", params={"limit": 2})
+                assert recent.status_code == 200
+                assert recent.json() == {
+                    "tasks": [
+                        {
+                            "session_id": session,
+                            "run_id": run,
+                            "submission_id": "replay",
+                            "status": "completed",
+                        }
+                    ],
+                    "next_cursor": None,
+                }
+                assert empty_session != session
+                first_page = (await client.get("/v1/tasks", params={"limit": 1})).json()
+                second_page = (
+                    await client.get(
+                        "/v1/tasks", params={"limit": 1, "before": first_page["next_cursor"]}
+                    )
+                ).json()
+                assert first_page["tasks"] + second_page["tasks"] == recent.json()["tasks"]
+                assert second_page["next_cursor"] is None
+                assert (await client.get("/v1/tasks", params={"limit": 129})).status_code == 400
+                artifact_id = finished.json()["final_artifacts"][0]["artifact_id"]
+                artifact = await client.get(
+                    f"/v1/artifacts/{artifact_id}", params={**params, "run_id": run}
+                )
+                assert artifact.json()["size_bytes"] == 70_000
+                content = await client.get(
+                    f"/v1/artifacts/{artifact_id}/content",
+                    params={**params, "run_id": run, "offset": 65536, "limit": 10000},
+                )
+                assert content.content == b"a" * (70_000 - 65_536)
+                download = await client.get(
+                    f"/v1/artifacts/{artifact_id}/download", params={**params, "run_id": run}
+                )
+                assert download.content == b"a" * 70_000
+                assert download.headers["content-length"] == "70000"
+                missing = await client.get(
+                    f"/v1/artifacts/{artifact_id}", params={**params, "run_id": "unknown"}
+                )
+                assert missing.status_code == 404
+                archived = await client.post(f"/v1/sessions/{session}/archive")
+                assert archived.status_code == 204
+                assert (await client.get(f"/v1/runs/{run}", params=params)).status_code == 404
+                assert (await client.get("/v1/tasks")).json()["tasks"] == []
+                archived_sessions = (await client.get("/v1/sessions?archived=true")).json()
+                assert [item["session_id"] for item in archived_sessions["sessions"]] == [session]
+                restored = await client.post(f"/v1/sessions/{session}/restore")
+                assert restored.status_code == 204
+                assert (await client.get(f"/v1/runs/{run}", params=params)).status_code == 200
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
+    from src.service.api import create_app
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    def patch_call(identifier, path):
+        patch = f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,1 @@\n+created\n"
+        arguments = json.dumps(
+            {"path": path, "sha256_before": "missing", "patch": patch},
+            separators=(",", ":"),
+        )
+        return ModelResponse(tool_calls=(ModelToolCall(identifier, "apply_patch", arguments),))
+
+    def command_call(identifier):
+        arguments = json.dumps(
+            {"argv": [sys.executable, "-c", "print('secret-command-argument')"]},
+            separators=(",", ":"),
+        )
+        return ModelResponse(tool_calls=(ModelToolCall(identifier, "run_command", arguments),))
+
+    class Model:
+        calls = 0
+
+        async def complete(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return patch_call("deny-call", "denied.txt")
+            if self.calls == 3:
+                return patch_call("allow-call", "allowed.txt")
+            if self.calls == 5:
+                return command_call("command-call")
+            return ModelResponse("done")
+
+    async def start(client, message, submission):
+        session = (await client.post("/v1/sessions", json={})).json()["session_id"]
+        waiting = await client.post(
+            f"/v1/sessions/{session}/messages",
+            json={"message": message, "submission_id": submission},
+        )
+        assert waiting.status_code == 202
+        body = waiting.json()
+        for _ in range(100):
+            if body["status"] == "waiting_approval":
+                break
+            await asyncio.sleep(0.01)
+            body = (
+                await client.get(
+                    f"/v1/runs/{body['run_id']}",
+                    params={"session_id": session, "submission_id": submission},
+                )
+            ).json()
+        assert body["status"] == "waiting_approval"
+        return session, body
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+            max_list_items=2,
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=8765),
+            max_request_bytes=4096,
+            max_list_items=2,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                assert (await client.get("/v1/permissions")).status_code == 401
+                client.headers["Authorization"] = f"Bearer {token}"
+                assert (
+                    await client.post(
+                        "/v1/permissions",
+                        json={"path": str(workspace.resolve()), "command": "echo secret"},
+                    )
+                ).status_code == 400
+
+                denied_session, denied = await start(client, "deny", "deny-submission")
+                created = await client.post(
+                    "/v1/permissions",
+                    json={
+                        "session_id": denied_session,
+                        "run_id": denied["run_id"],
+                        "submission_id": "deny-submission",
+                        "tool_call_id": "deny-call",
+                        "effect": "deny",
+                        "lifetime": "always",
+                    },
+                )
+                assert created.status_code == 201
+                denied_rule = created.json()
+                assert denied_rule["effect"] == "deny"
+                assert denied_rule["target"] == {
+                    "tool_name": "apply_patch",
+                    "operation": "write",
+                    "workspace_id": "project",
+                    "resource": "denied.txt",
+                    "command_family": None,
+                }
+                denied_result = await client.post(
+                    f"/v1/runs/{denied['run_id']}/approvals/deny-call",
+                    json={
+                        "session_id": denied_session,
+                        "submission_id": "deny-submission",
+                        "approved": True,
+                        "remember": "always",
+                    },
+                )
+                assert denied_result.status_code == 200
+                assert denied_result.json()["status"] == "completed"
+                assert not (workspace / "denied.txt").exists()
+
+                allowed_session, allowed = await start(client, "allow", "allow-submission")
+                approved = await client.post(
+                    f"/v1/runs/{allowed['run_id']}/approvals/allow-call",
+                    json={
+                        "session_id": allowed_session,
+                        "submission_id": "allow-submission",
+                        "approved": True,
+                        "remember": "session",
+                    },
+                )
+                assert approved.status_code == 200
+                assert approved.json()["status"] == "completed"
+                assert (workspace / "allowed.txt").read_text(encoding="utf-8") == "created\n"
+
+                first = (await client.get("/v1/permissions", params={"limit": 1})).json()
+                assert len(first["permissions"]) == 1
+                assert first["next_cursor"] is not None
+                second = (
+                    await client.get(
+                        "/v1/permissions",
+                        params={"limit": 2, "before": first["next_cursor"]},
+                    )
+                ).json()
+                rules = first["permissions"] + second["permissions"]
+                assert len(rules) == 3
+                assert {item["effect"] for item in rules} == {"allow", "deny"}
+                assert {item["lifetime"] for item in rules} == {"session", "always"}
+                rendered = json.dumps(rules)
+                assert "sha256_before" not in rendered and "+++" not in rendered
+
+                audit = (await client.get("/v1/audit", params={"limit": 2})).json()
+                assert len(audit["audit"]) == 2
+                assert audit["next_cursor"] is not None
+                assert "+++" not in json.dumps(audit)
+                assert (
+                    await client.get("/v1/audit", params={"before": "../bad"})
+                ).status_code == 400
+
+                allow_rule = next(item for item in rules if item["effect"] == "allow")
+                endpoint = f"/v1/permissions/{allow_rule['rule_id']}"
+                assert (await client.delete(endpoint)).status_code == 204
+                assert (await client.delete(endpoint)).status_code == 204
+
+                command_session, command = await start(client, "command", "command-submission")
+                command_rule = await client.post(
+                    "/v1/permissions",
+                    json={
+                        "session_id": command_session,
+                        "run_id": command["run_id"],
+                        "submission_id": "command-submission",
+                        "tool_call_id": "command-call",
+                        "effect": "allow",
+                        "lifetime": "always",
+                    },
+                )
+                assert command_rule.status_code == 201
+                assert command_rule.json()["target"]["command_family"].startswith("python")
+                assert "command_digest" not in command_rule.text
+                assert "secret-command-argument" not in command_rule.text
+                stored = b"".join(path.read_bytes() for path in tmp_path.glob("control.db*"))
+                assert b"secret-command-argument" not in stored
+
+                before_conflict = await service.store.list_rules("default", limit=10)
+                with patch.object(
+                    service,
+                    "decide",
+                    side_effect=JournalError(RunErrorCode.JOURNAL_CONFLICT),
+                ):
+                    conflicted = await client.post(
+                        f"/v1/runs/{command['run_id']}/approvals/command-call",
+                        json={
+                            "session_id": command_session,
+                            "submission_id": "command-submission",
+                            "approved": True,
+                            "remember": "always",
+                        },
+                    )
+                assert conflicted.status_code == 409
+                assert await service.store.list_rules("default", limit=10) == before_conflict
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
