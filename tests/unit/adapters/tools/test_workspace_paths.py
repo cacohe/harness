@@ -1,3 +1,4 @@
+import ctypes
 import os
 from pathlib import Path
 
@@ -41,6 +42,53 @@ def test_resolve_accepts_existing_read_and_nonexistent_write_under_root(tmp_path
     assert paths.display(existing) == "notes/today.md"
     with pytest.raises(ValueError):
         paths.resolve("notes/missing.md")
+
+
+@pytest.mark.parametrize("value", ["notes/new.md.", "notes/new.md "])
+def test_resolve_rejects_windows_trimmed_write_spelling_on_every_platform(tmp_path, value):
+    (tmp_path / "notes").mkdir()
+
+    with pytest.raises(ValueError, match="canonical"):
+        workspace(tmp_path).resolve(value, for_write=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows normalizes trailing dots and spaces")
+@pytest.mark.parametrize("alias", [".git.", ".git "])
+def test_resolve_rejects_windows_alias_of_sensitive_directory(tmp_path, alias):
+    (tmp_path / ".git").mkdir()
+
+    with pytest.raises(ValueError):
+        workspace(tmp_path).resolve(alias)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows normalizes trailing dots and spaces")
+def test_resolve_rejects_windows_alias_of_ignored_file(tmp_path):
+    (tmp_path / ".gitignore").write_text("secret.md\n", encoding="utf-8")
+    (tmp_path / "secret.md").write_text("private", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        workspace(tmp_path).resolve("secret.md.")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 aliases are a Windows filesystem feature")
+def test_resolve_rejects_windows_short_name_alias_of_sensitive_directory(tmp_path):
+    sensitive = tmp_path / ".git"
+    sensitive.mkdir()
+    buffer = ctypes.create_unicode_buffer(32_768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(sensitive), buffer, len(buffer))
+    if length == 0 or "~" not in Path(buffer.value).name:
+        pytest.skip("8.3 short names are disabled on this volume")
+
+    with pytest.raises(ValueError):
+        workspace(tmp_path).resolve(Path(buffer.value).name)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Case-only aliases are Windows-specific")
+def test_resolve_allows_case_only_windows_spelling(tmp_path):
+    selected = tmp_path / "MixedCase.txt"
+    selected.write_text("ok", encoding="utf-8")
+
+    assert workspace(tmp_path).resolve("MIXEDCASE.TXT") == selected.resolve()
 
 
 def test_resolve_rejects_link_that_escapes_workspace(tmp_path):

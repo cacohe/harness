@@ -44,8 +44,9 @@ class WorkspacePaths:
 
     def resolve(self, relative: str, *, for_write: bool = False) -> Path:
         parts = _relative_parts(relative)
+        canonical_parts = self._canonical_parts(parts)
         candidate = self.root.joinpath(*parts)
-        _reject_sensitive(parts)
+        _reject_sensitive(canonical_parts)
         self._check_components(candidate)
         if for_write:
             if not candidate.parent.is_dir():
@@ -56,8 +57,31 @@ class WorkspacePaths:
                 raise ValueError("Workspace path does not exist")
             resolved = candidate.resolve(strict=True)
         self._check_containment(resolved)
-        self._check_visible(resolved, parts, for_write=for_write)
+        self._check_visible(resolved, canonical_parts, for_write=for_write)
         return resolved
+
+    def _canonical_parts(self, parts: tuple[str, ...]) -> tuple[str, ...]:
+        current = self.root
+        actual: list[str] = []
+        for index, part in enumerate(parts):
+            if part.rstrip(" .") != part:
+                raise ValueError("Workspace path spelling is not canonical")
+            if not current.is_dir():
+                actual.extend(parts[index:])
+                break
+            wanted = _text_identity(part)
+            selected = next(
+                (child for child in current.iterdir() if _text_identity(child.name) == wanted),
+                None,
+            )
+            if selected is None:
+                if (current / part).exists():
+                    raise ValueError("Workspace path spelling is not canonical")
+                actual.extend(parts[index:])
+                break
+            actual.append(selected.name)
+            current = selected
+        return tuple(actual)
 
     def display(self, path: Path) -> str:
         if not isinstance(path, Path):
