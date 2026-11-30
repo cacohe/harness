@@ -409,11 +409,7 @@ class GitStatusTool:
                 worktree = " "
             else:
                 staged = (
-                    "A"
-                    if head_entry is None
-                    else "M"
-                    if index_entry[:2] != head_entry
-                    else " "
+                    "A" if head_entry is None else "M" if index_entry[:2] != head_entry else " "
                 )
                 if not selected.exists():
                     worktree = "D"

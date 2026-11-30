@@ -60,9 +60,7 @@ class PolicyTarget:
         ):
             raise ValueError("Permission target is invalid")
         if self.operation is OperationClass.COMMAND and (
-            family is None
-            or type(digest) is not str
-            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            family is None or type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", digest)
         ):
             raise ValueError("Command permission target requires an exact command digest")
         if self.operation is not OperationClass.COMMAND and (

@@ -221,7 +221,9 @@ def test_git_status_uses_hermetic_git_configuration(tmp_path, monkeypatch):
 
 def test_git_status_does_not_run_repository_clean_filters(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "config", "user.email", "test@example.com"], check=True
+    )
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "Test"], check=True)
     marker = tmp_path / "filter-ran.txt"
     script = tmp_path / "filter.py"
@@ -233,8 +235,7 @@ def test_git_status_does_not_run_repository_clean_filters(tmp_path):
         encoding="utf-8",
     )
     command_line = " ".join(
-        f'"{str(value).replace(chr(92), "/")}"'
-        for value in (sys.executable, script, marker)
+        f'"{str(value).replace(chr(92), "/")}"' for value in (sys.executable, script, marker)
     )
     subprocess.run(
         ["git", "-C", str(tmp_path), "config", "filter.evil.clean", command_line], check=True
@@ -242,9 +243,7 @@ def test_git_status_does_not_run_repository_clean_filters(tmp_path):
     (tmp_path / ".gitattributes").write_text("tracked.txt filter=evil\n", encoding="utf-8")
     tracked = tmp_path / "tracked.txt"
     tracked.write_text("initial\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "-C", str(tmp_path), "add", ".gitattributes", "tracked.txt"], check=True
-    )
+    subprocess.run(["git", "-C", str(tmp_path), "add", ".gitattributes", "tracked.txt"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "initial"], check=True)
     marker.unlink(missing_ok=True)
     tracked.write_text("changed\n", encoding="utf-8")

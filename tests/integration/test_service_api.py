@@ -354,9 +354,7 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
                 assert (await client.delete(endpoint)).status_code == 204
                 assert (await client.delete(endpoint)).status_code == 204
 
-                command_session, command = await start(
-                    client, "command", "command-submission"
-                )
+                command_session, command = await start(client, "command", "command-submission")
                 command_rule = await client.post(
                     "/v1/permissions",
                     json={

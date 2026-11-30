@@ -157,8 +157,11 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
             assert db.execute("PRAGMA user_version").fetchone() == (4,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
-            assert db.execute(
-                "SELECT revoked_at FROM permission_rules WHERE rule_id = 'legacy-command'"
-            ).fetchone()[0] is not None
+            assert (
+                db.execute(
+                    "SELECT revoked_at FROM permission_rules WHERE rule_id = 'legacy-command'"
+                ).fetchone()[0]
+                is not None
+            )
 
     asyncio.run(scenario())

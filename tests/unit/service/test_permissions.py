@@ -254,20 +254,42 @@ def test_command_policy_target_binds_the_complete_argv():
     )
 
     assert status.command_family == clean.command_family == "git"
-    assert len({status.command_digest, clean.command_digest, other_cwd.command_digest, other_env.command_digest}) == 4
+    assert (
+        len(
+            {
+                status.command_digest,
+                clean.command_digest,
+                other_cwd.command_digest,
+                other_env.command_digest,
+            }
+        )
+        == 4
+    )
 
 
 def test_windows_file_policy_targets_do_not_merge_unicode_casefold_expansions():
     sharp_s = classify_policy_input(
         ToolPolicyInput(
-            ProfileId("profile"), SessionId("session"), RunId("run"), "one",
-            "file_read", '{"path":"Straße.txt"}', "read", "workspace"
+            ProfileId("profile"),
+            SessionId("session"),
+            RunId("run"),
+            "one",
+            "file_read",
+            '{"path":"Straße.txt"}',
+            "read",
+            "workspace",
         )
     )
     double_s = classify_policy_input(
         ToolPolicyInput(
-            ProfileId("profile"), SessionId("session"), RunId("run"), "two",
-            "file_read", '{"path":"Strasse.txt"}', "read", "workspace"
+            ProfileId("profile"),
+            SessionId("session"),
+            RunId("run"),
+            "two",
+            "file_read",
+            '{"path":"Strasse.txt"}',
+            "read",
+            "workspace",
         )
     )
 
