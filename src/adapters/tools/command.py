@@ -11,9 +11,6 @@ from src.adapters.tools.workspace_paths import WorkspacePaths
 
 _ALLOWED_ENVIRONMENT = frozenset(
     {
-        "GIT_ATTR_NOSYSTEM",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_NOSYSTEM",
         "GIT_TERMINAL_PROMPT",
         "LANG",
         "LC_ALL",
@@ -34,6 +31,7 @@ class RunCommandTool:
         *,
         timeout_seconds: float = 60.0,
         max_output_bytes: int = 65_536,
+        fixed_environment: dict[str, str] | None = None,
     ) -> None:
         if type(paths) is not WorkspacePaths:
             raise ValueError("Command workspace is invalid")
@@ -48,6 +46,7 @@ class RunCommandTool:
         self._paths = paths
         self._timeout = float(timeout_seconds)
         self._max_output = max_output_bytes
+        self._fixed_environment = _fixed_environment(fixed_environment)
 
     async def __call__(self, arguments: dict[str, object]) -> dict[str, object]:
         if type(arguments) is not dict or set(arguments) - {
@@ -65,6 +64,7 @@ class RunCommandTool:
         if not cwd.is_dir():
             raise ValueError("Command cwd is invalid")
         environment = _environment(arguments.get("env", {}))
+        environment.update(self._fixed_environment)
         raw_timeout = arguments.get("timeout_seconds", self._timeout)
         if (
             isinstance(raw_timeout, bool)
@@ -112,6 +112,28 @@ def _environment(value: object) -> dict[str, str]:
             or len(content.encode("utf-8")) > 4_096
         ):
             raise ValueError("Command environment is invalid")
+        selected[name] = content
+    return selected
+
+
+def _fixed_environment(value: dict[str, str] | None) -> dict[str, str]:
+    if value is None:
+        return {}
+    if type(value) is not dict or len(value) > 32:
+        raise ValueError("Fixed command environment is invalid")
+    selected: dict[str, str] = {}
+    for name, content in value.items():
+        if (
+            type(name) is not str
+            or not name
+            or "=" in name
+            or "\0" in name
+            or type(content) is not str
+            or "\0" in content
+            or len(name.encode("utf-8")) > 256
+            or len(content.encode("utf-8")) > 4_096
+        ):
+            raise ValueError("Fixed command environment is invalid")
         selected[name] = content
     return selected
 

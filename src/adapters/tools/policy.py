@@ -84,6 +84,8 @@ async def _audit_cancelled(
             await asyncio.shield(task)
         except asyncio.CancelledError:
             continue
+        except Exception:
+            return
     try:
         await task
     except Exception:

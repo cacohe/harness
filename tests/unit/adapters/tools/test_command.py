@@ -58,26 +58,15 @@ def test_command_rejects_outside_cwd_and_environment_not_on_allowlist(tmp_path):
                 }
             )
         )
-
-
-def test_command_allows_hermetic_git_environment_controls(tmp_path):
-    names = (
-        "GIT_ATTR_NOSYSTEM",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_NOSYSTEM",
-        "GIT_TERMINAL_PROMPT",
-    )
-    script = "import json,os; print(json.dumps({name:os.getenv(name) for name in " + repr(names) + "}))"
-    selected = {
-        "GIT_ATTR_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-    }
-
-    result = asyncio.run(command(tmp_path)({"argv": [sys.executable, "-c", script], "env": selected}))
-
-    assert json.loads(result["stdout"]) == selected
+    with pytest.raises(ValueError):
+        asyncio.run(
+            tool(
+                {
+                    "argv": [sys.executable, "-V"],
+                    "env": {"GIT_CONFIG_GLOBAL": os.devnull},
+                }
+            )
+        )
 
 
 def test_command_output_is_bounded_while_process_is_fully_drained(tmp_path):

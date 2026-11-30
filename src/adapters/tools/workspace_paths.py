@@ -35,7 +35,6 @@ class WorkspacePaths:
         if _sensitive(tuple(self.root.parts)):
             raise ValueError("Workspace root is sensitive")
         self._root_identity = _identity(self.root)
-        self._ignore = _ignore_spec(self.root)
         self._protected = tuple(
             _identity(path.resolve(strict=False))
             for path in protected
@@ -69,14 +68,8 @@ class WorkspacePaths:
             if not current.is_dir():
                 actual.extend(parts[index:])
                 break
-            wanted = _text_identity(part)
-            selected = next(
-                (child for child in current.iterdir() if _text_identity(child.name) == wanted),
-                None,
-            )
+            selected = _select_entry(current, part)
             if selected is None:
-                if (current / part).exists():
-                    raise ValueError("Workspace path spelling is not canonical")
                 actual.extend(parts[index:])
                 break
             actual.append(selected.name)
@@ -91,15 +84,11 @@ class WorkspacePaths:
         current = self.root
         actual: list[str] = []
         for part in relative.parts:
-            selected = part
-            if current.is_dir():
-                wanted = _text_identity(part)
-                for child in current.iterdir():
-                    if _text_identity(child.name) == wanted:
-                        selected = child.name
-                        break
-            actual.append(selected)
-            current /= selected
+            selected = _select_entry(current, part) if current.is_dir() else None
+            if selected is None:
+                raise ValueError("Workspace path spelling is not canonical")
+            actual.append(selected.name)
+            current = selected
         return PurePosixPath(*actual).as_posix()
 
     def verify_open(self, path: Path, descriptor: int) -> None:
@@ -162,7 +151,19 @@ class WorkspacePaths:
         return True
 
     def _ignored(self, relative: str, directory: bool) -> bool:
-        return self._ignore.match_file(relative + ("/" if directory else ""))
+        parts = PurePosixPath(relative).parts
+        ignored = False
+        for depth in range(len(parts)):
+            base = self.root.joinpath(*parts[:depth])
+            local = PurePosixPath(*parts[depth:]).as_posix() + ("/" if directory else "")
+            for name in (".gitignore", ".agentignore"):
+                source = base / name
+                if not source.is_file():
+                    continue
+                result = _ignore_file(source).check_file(local)
+                if result.include is not None:
+                    ignored = result.include
+        return ignored
 
     def _check_containment(self, path: Path) -> None:
         try:
@@ -242,17 +243,33 @@ def _sensitive(parts: tuple[str, ...]) -> bool:
     )
 
 
-def _ignore_spec(root: Path) -> pathspec.PathSpec:
-    lines: list[str] = []
-    for name in (".gitignore", ".agentignore"):
-        source = root / name
-        if not source.is_file():
+def _ignore_file(source: Path) -> pathspec.GitIgnoreSpec:
+    try:
+        lines = source.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        raise ValueError("Workspace ignore file cannot be read") from None
+    return pathspec.GitIgnoreSpec.from_lines(lines)
+
+
+def _select_entry(directory: Path, spelling: str) -> Path | None:
+    candidate = directory / spelling
+    try:
+        wanted_stat = candidate.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    wanted = _text_identity(spelling)
+    matches: list[Path] = []
+    for child in directory.iterdir():
+        if _text_identity(child.name) != wanted:
             continue
         try:
-            lines.extend(source.read_text(encoding="utf-8").splitlines())
-        except (OSError, UnicodeError):
-            raise ValueError("Workspace ignore file cannot be read") from None
-    return pathspec.GitIgnoreSpec.from_lines(lines)
+            if os.path.samestat(child.stat(follow_symlinks=False), wanted_stat):
+                matches.append(child)
+        except FileNotFoundError:
+            continue
+    if len(matches) != 1:
+        raise ValueError("Workspace path spelling is not canonical")
+    return matches[0]
 
 
 def _relative_to(path: Path, root: Path) -> Path:

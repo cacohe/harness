@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -366,7 +365,12 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
             raise ValueError("Command family is invalid")
         resource = None
         operation = OperationClass.COMMAND
-        canonical = json.dumps(argv, ensure_ascii=False, separators=(",", ":"))
+        canonical = json.dumps(
+            arguments,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     else:
         raise ValueError("Tool is unclassified")
@@ -395,8 +399,6 @@ def _relative_resource(value: str) -> str:
     ):
         raise ValueError("Resource path is invalid")
     canonical = unicodedata.normalize("NFC", path.as_posix())
-    if os.name == "nt":
-        canonical = canonical.casefold()
     if len(canonical.encode("utf-8")) > 4_096:
         raise ValueError("Resource path is invalid")
     return canonical

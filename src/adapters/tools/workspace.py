@@ -353,7 +353,17 @@ class ApplyPatchTool:
 class GitStatusTool:
     def __init__(self, paths: WorkspacePaths) -> None:
         self._paths = paths
-        self._command = RunCommandTool(paths, timeout_seconds=15, max_output_bytes=1_048_576)
+        self._command = RunCommandTool(
+            paths,
+            timeout_seconds=15,
+            max_output_bytes=1_048_576,
+            fixed_environment={
+                "GIT_ATTR_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_TERMINAL_PROMPT": "0",
+            },
+        )
 
     async def __call__(self, arguments: dict[str, object]) -> dict[str, object]:
         _keys(arguments, required=set(), optional={"limit"})
@@ -363,6 +373,69 @@ class GitStatusTool:
         marker = self._paths.root / ".git"
         if not marker.is_dir() or marker.is_symlink():
             raise ValueError("Workspace is not a Git repository root")
+        object_format = await self._git("rev-parse", "--show-object-format")
+        algorithm = str(object_format["stdout"]).strip()
+        if object_format["exit_code"] != 0 or algorithm not in {"sha1", "sha256"}:
+            raise ValueError("Git status failed")
+        index_result = await self._git("ls-files", "--stage", "-z", "--")
+        if index_result["exit_code"] != 0:
+            raise ValueError("Git status failed")
+        index = _parse_git_index(str(index_result["stdout"]))
+        head_check = await self._git("rev-parse", "--verify", "HEAD")
+        if head_check["exit_code"] == 0:
+            tree_result = await self._git("ls-tree", "-r", "-z", "HEAD", "--")
+            if tree_result["exit_code"] != 0:
+                raise ValueError("Git status failed")
+            head = _parse_git_tree(str(tree_result["stdout"]))
+        elif head_check["exit_code"] in {1, 128}:
+            head = {}
+        else:
+            raise ValueError("Git status failed")
+
+        records: list[dict[str, object]] = []
+        tracked = set(index) | set(head)
+        for path in sorted(tracked, key=str.casefold):
+            try:
+                selected = self._paths.resolve(path, for_write=True)
+            except ValueError:
+                continue
+            index_entry = index.get(path)
+            head_entry = head.get(path)
+            if index_entry is None:
+                staged = "D"
+                worktree = " "
+            elif index_entry[2] != "0":
+                staged = "U"
+                worktree = " "
+            else:
+                staged = (
+                    "A"
+                    if head_entry is None
+                    else "M"
+                    if index_entry[:2] != head_entry
+                    else " "
+                )
+                if not selected.exists():
+                    worktree = "D"
+                elif not selected.is_file():
+                    worktree = "M"
+                else:
+                    worktree = (
+                        " "
+                        if _git_blob_digest(self._paths, selected, algorithm) == index_entry[1]
+                        else "M"
+                    )
+            if staged != " " or worktree != " ":
+                records.append({"status": staged + worktree, "path": path})
+
+        for selected in self._paths.walk(max_files=10_000, max_depth=100):
+            path = self._paths.display(selected)
+            if path not in index:
+                records.append({"status": "??", "path": path})
+        records.sort(key=lambda item: str(item["path"]).casefold())
+        return {"entries": records[:limit], "truncated": len(records) > limit}
+
+    async def _git(self, *arguments: str) -> dict[str, object]:
         result = await self._command(
             {
                 "argv": [
@@ -382,35 +455,61 @@ class GitStatusTool:
                     "diff.external=",
                     "-c",
                     "submodule.recurse=false",
-                    "-c",
-                    "status.submoduleSummary=false",
                     "--no-optional-locks",
-                    "status",
-                    "--porcelain=v1",
-                    "-z",
-                    "--untracked-files=all",
-                    "--no-renames",
-                ],
-                "env": {
-                    "GIT_ATTR_NOSYSTEM": "1",
-                    "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                    "GIT_TERMINAL_PROMPT": "0",
-                },
+                    *arguments,
+                ]
             }
         )
-        if result["exit_code"] != 0 or result["truncated"]:
+        if result["truncated"]:
             raise ValueError("Git status failed")
-        records = []
-        for item in str(result["stdout"]).split("\0"):
-            if not item:
-                continue
-            if len(item) < 4 or item[2] != " ":
-                raise ValueError("Git status returned invalid porcelain")
-            path = item[3:]
-            self._paths.resolve(path, for_write=True)
-            records.append({"status": item[:2], "path": PurePosixPath(path).as_posix()})
-        return {"entries": records[:limit], "truncated": len(records) > limit}
+        return result
+
+
+def _parse_git_index(output: str) -> dict[str, tuple[str, str, str]]:
+    entries: dict[str, tuple[str, str, str]] = {}
+    for record in output.split("\0"):
+        if not record:
+            continue
+        try:
+            metadata, raw_path = record.split("\t", 1)
+            mode, oid, stage = metadata.split(" ")
+        except ValueError:
+            raise ValueError("Git index output is invalid") from None
+        path = PurePosixPath(raw_path).as_posix()
+        if path in entries or stage not in {"0", "1", "2", "3"}:
+            raise ValueError("Git index output is invalid")
+        entries[path] = (mode, oid, stage)
+    return entries
+
+
+def _parse_git_tree(output: str) -> dict[str, tuple[str, str]]:
+    entries: dict[str, tuple[str, str]] = {}
+    for record in output.split("\0"):
+        if not record:
+            continue
+        try:
+            metadata, raw_path = record.split("\t", 1)
+            mode, kind, oid = metadata.split(" ")
+        except ValueError:
+            raise ValueError("Git tree output is invalid") from None
+        if kind != "blob":
+            continue
+        path = PurePosixPath(raw_path).as_posix()
+        if path in entries:
+            raise ValueError("Git tree output is invalid")
+        entries[path] = (mode, oid)
+    return entries
+
+
+def _git_blob_digest(paths: WorkspacePaths, path: Path, algorithm: str) -> str:
+    digest = hashlib.new(algorithm)
+    with path.open("rb") as source:
+        paths.verify_open(path, source.fileno())
+        size = os.fstat(source.fileno()).st_size
+        digest.update(f"blob {size}\0".encode())
+        while chunk := source.read(65_536):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _schema(properties: dict[str, object], required: tuple[str, ...]) -> str:

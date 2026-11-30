@@ -228,9 +228,50 @@ def _command_input(argv):
 def test_command_policy_target_binds_the_complete_argv():
     status = classify_policy_input(_command_input(["git", "status"]))
     clean = classify_policy_input(_command_input(["git", "clean", "-fd"]))
+    other_cwd = classify_policy_input(
+        ToolPolicyInput(
+            ProfileId("profile"),
+            SessionId("session"),
+            RunId("run"),
+            "call",
+            "run_command",
+            '{"argv":["git","status"],"cwd":"nested"}',
+            "command",
+            "workspace",
+        )
+    )
+    other_env = classify_policy_input(
+        ToolPolicyInput(
+            ProfileId("profile"),
+            SessionId("session"),
+            RunId("run"),
+            "call",
+            "run_command",
+            '{"argv":["git","status"],"env":{"NO_COLOR":"1"}}',
+            "command",
+            "workspace",
+        )
+    )
 
     assert status.command_family == clean.command_family == "git"
-    assert status != clean
+    assert len({status.command_digest, clean.command_digest, other_cwd.command_digest, other_env.command_digest}) == 4
+
+
+def test_windows_file_policy_targets_do_not_merge_unicode_casefold_expansions():
+    sharp_s = classify_policy_input(
+        ToolPolicyInput(
+            ProfileId("profile"), SessionId("session"), RunId("run"), "one",
+            "file_read", '{"path":"Straße.txt"}', "read", "workspace"
+        )
+    )
+    double_s = classify_policy_input(
+        ToolPolicyInput(
+            ProfileId("profile"), SessionId("session"), RunId("run"), "two",
+            "file_read", '{"path":"Strasse.txt"}', "read", "workspace"
+        )
+    )
+
+    assert sharp_s.resource != double_s.resource
 
 
 def test_remembered_command_does_not_allow_other_argv_in_same_family(tmp_path):

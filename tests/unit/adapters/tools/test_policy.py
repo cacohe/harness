@@ -205,3 +205,30 @@ def test_outcome_audit_failure_preserves_completed_tool_result(tmp_path, monkeyp
         await store.close()
 
     asyncio.run(scenario())
+
+
+def test_cancellation_audit_failure_preserves_delegate_cancellation(tmp_path, monkeypatch):
+    class CancelledDelegate:
+        async def execute(self, _request):
+            raise asyncio.CancelledError
+
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        policy = PersistentPermissionPolicy(store, profile_id="profile")
+        assert (await policy.decide(policy_input())).effect is PolicyEffect.ASK
+        original = policy.audit_execution
+
+        async def audit(request_value, target, effect, category):
+            if category == "outcome.cancelled":
+                raise RuntimeError("audit failed")
+            await original(request_value, target, effect, category)
+
+        monkeypatch.setattr(policy, "audit_execution", audit)
+        with pytest.raises(asyncio.CancelledError):
+            await PolicyToolGateway(policy, CancelledDelegate()).execute(request(approved=True))
+        await store.close()
+
+    import pytest
+
+    asyncio.run(scenario())

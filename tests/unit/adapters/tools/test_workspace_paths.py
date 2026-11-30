@@ -131,6 +131,40 @@ def test_walk_respects_gitignore_agentignore_depth_and_file_limit(tmp_path):
         paths.resolve("private/secret.txt")
 
 
+def test_nested_and_live_ignore_rules_apply_to_direct_reads_and_walk(tmp_path):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    ignored = nested / "secret.txt"
+    ignored.write_text("private", encoding="utf-8")
+    ignore = nested / ".gitignore"
+    ignore.write_text("secret.txt\n", encoding="utf-8")
+    paths = workspace(tmp_path)
+
+    with pytest.raises(ValueError, match="ignored"):
+        paths.resolve("nested/secret.txt")
+    assert "nested/secret.txt" not in {paths.display(item) for item in paths.walk()}
+
+    ignore.write_text("", encoding="utf-8")
+    assert paths.resolve("nested/secret.txt") == ignored.resolve()
+
+
+def test_normalization_equivalent_siblings_use_the_opened_entry_for_visibility(tmp_path):
+    nfc = tmp_path / "é.txt"
+    nfd = tmp_path / "e\u0301.txt"
+    nfc.write_text("public", encoding="utf-8")
+    nfd.write_text("private", encoding="utf-8")
+    if nfc.samefile(nfd):
+        pytest.skip("Filesystem normalizes Unicode filenames")
+    (tmp_path / ".gitignore").write_text("e\u0301.txt\n", encoding="utf-8")
+    paths = workspace(tmp_path)
+
+    assert paths.resolve("é.txt").samefile(nfc)
+    assert paths.resolve("e\u0301.txt").samefile(nfc)
+    walked = paths.walk()
+    assert any(item.samefile(nfc) for item in walked)
+    assert not any(item.samefile(nfd) for item in walked)
+
+
 def test_protected_service_data_is_not_visible_inside_workspace(tmp_path):
     protected = tmp_path / ".harness-local"
     protected.mkdir()

@@ -309,8 +309,10 @@ class RuntimeCoordinator:
                     except Exception as error:
                         try:
                             decided = await self._commit_terminal(state, code=_failure_code(error))
+                            await self._observe("run.advanced", decided)
                         except Exception:
                             raise error
+                        raise
                     await self._observe("run.advanced", decided)
                     return await self._drive(decided, message)
 
