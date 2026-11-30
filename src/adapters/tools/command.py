@@ -11,6 +11,9 @@ from src.adapters.tools.workspace_paths import WorkspacePaths
 
 _ALLOWED_ENVIRONMENT = frozenset(
     {
+        "GIT_ATTR_NOSYSTEM",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
         "GIT_TERMINAL_PROMPT",
         "LANG",
         "LC_ALL",

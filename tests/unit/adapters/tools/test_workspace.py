@@ -1,8 +1,10 @@
 import asyncio
 import hashlib
+import os
 import subprocess
 
 import pytest
+import src.adapters.tools.workspace as workspace_module
 from src.adapters.tools.workspace import workspace_entries
 from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.service.config import WorkspaceConfig
@@ -166,3 +168,35 @@ def test_git_status_returns_bounded_relative_porcelain_entries(tmp_path):
     assert result["entries"] == [{"status": "??", "path": "untracked file.txt"}]
     assert not result["truncated"]
     assert str(tmp_path) not in repr(result)
+
+
+def test_git_status_uses_hermetic_git_configuration(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    captured = []
+
+    class CapturingCommand:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def __call__(self, arguments):
+            captured.append(arguments)
+            return {"exit_code": 0, "stdout": "", "stderr": "", "truncated": False}
+
+    monkeypatch.setattr(workspace_module, "RunCommandTool", CapturingCommand)
+
+    result = invoke(tools(tmp_path)["git_status"], {})
+
+    assert result == {"entries": [], "truncated": False}
+    assert len(captured) == 1
+    argv = captured[0]["argv"]
+    assert "--no-pager" in argv
+    assert "alias.status=" in argv
+    assert "core.hooksPath=" + os.devnull in argv
+    assert "diff.external=" in argv
+    assert "submodule.recurse=false" in argv
+    assert captured[0]["env"] == {
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }

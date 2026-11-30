@@ -367,12 +367,23 @@ class GitStatusTool:
             {
                 "argv": [
                     "git",
+                    "--no-pager",
+                    "-c",
+                    "alias.status=",
                     "-c",
                     "core.quotepath=false",
                     "-c",
                     "core.fsmonitor=false",
                     "-c",
+                    f"core.hooksPath={os.devnull}",
+                    "-c",
                     "credential.helper=",
+                    "-c",
+                    "diff.external=",
+                    "-c",
+                    "submodule.recurse=false",
+                    "-c",
+                    "status.submoduleSummary=false",
                     "--no-optional-locks",
                     "status",
                     "--porcelain=v1",
@@ -380,7 +391,12 @@ class GitStatusTool:
                     "--untracked-files=all",
                     "--no-renames",
                 ],
-                "env": {"GIT_TERMINAL_PROMPT": "0"},
+                "env": {
+                    "GIT_ATTR_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_TERMINAL_PROMPT": "0",
+                },
             }
         )
         if result["exit_code"] != 0 or result["truncated"]:
