@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import replace
 
-from src.core.execution.errors import RunErrorCode, RunFailure
 from src.core.tools.contracts import (
     ToolApproval,
     ToolGateway,
@@ -14,6 +14,8 @@ from src.core.tools.contracts import (
 )
 from src.core.tools.policy import PolicyEffect
 from src.service.permissions import PersistentPermissionPolicy, PolicyTarget
+
+_LOG = logging.getLogger(__name__)
 
 
 class PolicyToolGateway:
@@ -67,11 +69,7 @@ class PolicyToolGateway:
                 f"outcome.{result.status.value}",
             )
         except Exception:
-            return ToolResult(
-                ToolResultStatus.FAILED,
-                failure=RunFailure(RunErrorCode.TOOL_FAILED),
-                execution_key=request.idempotency_key,
-            )
+            _LOG.error("Tool outcome audit write failed")
         return result
 
 

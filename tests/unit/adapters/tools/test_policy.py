@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 from src.adapters.tools.policy import PolicyToolGateway
 from src.core.artifacts.contracts import InlineContent
@@ -172,5 +173,35 @@ def test_unwritable_audit_fails_closed_before_delegate(tmp_path):
 
         assert result.status is ToolResultStatus.DENIED
         assert delegate.requests == []
+
+    asyncio.run(scenario())
+
+
+def test_outcome_audit_failure_preserves_completed_tool_result(tmp_path, monkeypatch, caplog):
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        policy = PersistentPermissionPolicy(store, profile_id="profile")
+        assert (await policy.decide(policy_input())).effect is PolicyEffect.ASK
+        original = policy.audit_execution
+
+        async def audit(request_value, target, effect, category):
+            if category.startswith("outcome."):
+                raise RuntimeError("private audit storage detail")
+            await original(request_value, target, effect, category)
+
+        monkeypatch.setattr(policy, "audit_execution", audit)
+        delegate = Delegate()
+        caplog.set_level(logging.ERROR)
+
+        result = await PolicyToolGateway(policy, delegate).execute(request(approved=True))
+
+        assert result.status is ToolResultStatus.SUCCESS
+        assert result.inline_content == InlineContent({"ok": True}, "application/json")
+        assert len(delegate.requests) == 1
+        assert "Tool outcome audit write failed" in caplog.text
+        assert "private audit storage detail" not in caplog.text
+        assert '"patch":"x"' not in caplog.text
+        await store.close()
 
     asyncio.run(scenario())
