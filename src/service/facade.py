@@ -249,6 +249,46 @@ class LocalAgentService:
         effect: PolicyEffect,
         lifetime: PermissionLifetime,
     ) -> PermissionRule:
+        rule = await self._prepare_permission(
+            session_id,
+            run_id,
+            submission_id,
+            tool_call_id,
+            effect,
+            lifetime,
+        )
+        return await self._permissions.persist_remembered(rule)
+
+    async def decide_and_remember(
+        self,
+        session_id: str,
+        run_id: str,
+        submission_id: str,
+        tool_call_id: str,
+        approved: bool,
+        lifetime: PermissionLifetime,
+    ) -> RunState:
+        rule = await self._prepare_permission(
+            session_id,
+            run_id,
+            submission_id,
+            tool_call_id,
+            PolicyEffect.ALLOW if approved else PolicyEffect.DENY,
+            lifetime,
+        )
+        state = await self.decide(session_id, run_id, tool_call_id, approved)
+        await self._permissions.persist_remembered(rule)
+        return state
+
+    async def _prepare_permission(
+        self,
+        session_id: str,
+        run_id: str,
+        submission_id: str,
+        tool_call_id: str,
+        effect: PolicyEffect,
+        lifetime: PermissionLifetime,
+    ) -> PermissionRule:
         state = await self.find_run(session_id, run_id, submission_id)
         step = state.current_step
         pending = None if step is None else step.tool_call
@@ -260,7 +300,7 @@ class LocalAgentService:
             or pending.approval.approved is not None
         ):
             raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
-        return await self._permissions.remember(
+        return self._permissions.prepare_remembered(
             pending.request,
             state.session_id,
             state.run_id,

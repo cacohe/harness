@@ -219,6 +219,18 @@ class PersistentPermissionPolicy:
         effect: PolicyEffect,
         lifetime: PermissionLifetime,
     ) -> PermissionRule:
+        return await self.persist_remembered(
+            self.prepare_remembered(request, session_id, run_id, effect, lifetime)
+        )
+
+    def prepare_remembered(
+        self,
+        request: ToolCallRequest,
+        session_id: SessionId,
+        run_id: RunId,
+        effect: PolicyEffect,
+        lifetime: PermissionLifetime,
+    ) -> PermissionRule:
         if (
             self._profile_id is None
             or type(request) is not ToolCallRequest
@@ -238,17 +250,20 @@ class PersistentPermissionPolicy:
             request.approval_scope,
             request.workspace_id,
         )
-        return await self._store.add_rule(
-            PermissionRule(
-                uuid4().hex,
-                self._profile_id,
-                effect,
-                lifetime,
-                classify_policy_input(value),
-                datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-                session_id=None if lifetime is PermissionLifetime.ALWAYS else session_id.value,
-            )
+        return PermissionRule(
+            uuid4().hex,
+            self._profile_id,
+            effect,
+            lifetime,
+            classify_policy_input(value),
+            datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            session_id=None if lifetime is PermissionLifetime.ALWAYS else session_id.value,
         )
+
+    async def persist_remembered(self, rule: PermissionRule) -> PermissionRule:
+        if type(rule) is not PermissionRule or rule.profile_id != self._profile_id:
+            raise ValueError("Remembered permission is invalid")
+        return await self._store.add_rule(rule)
 
     async def revalidate(self, request: ToolRequest) -> tuple[PolicyEffect, PolicyTarget]:
         if type(request) is not ToolRequest or self._profile_id is None:

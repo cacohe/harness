@@ -1,10 +1,12 @@
 import asyncio
 import json
 import sys
+from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from src.core.context.model import ModelResponse, ModelToolCall
+from src.core.execution.errors import RunErrorCode
 from src.core.persistence.journal import JournalError
 from src.service.auth import LocalAuthenticator, MemoryTokenStore
 from src.service.composition import ServiceDependencies, create_local_service
@@ -372,6 +374,24 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
                 assert "secret-command-argument" not in command_rule.text
                 stored = b"".join(path.read_bytes() for path in tmp_path.glob("control.db*"))
                 assert b"secret-command-argument" not in stored
+
+                before_conflict = await service.store.list_rules("default", limit=10)
+                with patch.object(
+                    service,
+                    "decide",
+                    side_effect=JournalError(RunErrorCode.JOURNAL_CONFLICT),
+                ):
+                    conflicted = await client.post(
+                        f"/v1/runs/{command['run_id']}/approvals/command-call",
+                        json={
+                            "session_id": command_session,
+                            "submission_id": "command-submission",
+                            "approved": True,
+                            "remember": "always",
+                        },
+                    )
+                assert conflicted.status_code == 409
+                assert await service.store.list_rules("default", limit=10) == before_conflict
         finally:
             await service.close()
 

@@ -253,15 +253,16 @@ def create_app(
         if selected.status is not RunStatus.WAITING_APPROVAL:
             return _error(409, "run_conflict", "The run is not waiting for approval.")
         if data.remember is not None:
-            await service.remember_permission(
+            state = await service.decide_and_remember(
                 data.session_id,
                 run_id,
                 data.submission_id,
                 tool_call_id,
-                PolicyEffect.ALLOW if data.approved else PolicyEffect.DENY,
+                data.approved,
                 PermissionLifetime(data.remember),
             )
-        state = await service.decide(data.session_id, run_id, tool_call_id, data.approved)
+        else:
+            state = await service.decide(data.session_id, run_id, tool_call_id, data.approved)
         return JSONResponse(run_view(state, limit=max_list_items))
 
     @routes.post("/permissions", status_code=201)
