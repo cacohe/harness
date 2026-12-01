@@ -405,6 +405,82 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
     asyncio.run(scenario())
 
 
+def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
+    from src.service.api import create_app
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    web_root = tmp_path / "web"
+    (web_root / ".vite").mkdir(parents=True)
+    (web_root / "assets").mkdir()
+    (web_root / "index.html").write_text(
+        '<!doctype html><script type="module" src="/assets/app-abc123.js"></script>',
+        encoding="utf-8",
+    )
+    (web_root / "assets" / "app-abc123.js").write_text("export {};", encoding="utf-8")
+    (web_root / ".vite" / "manifest.json").write_text(
+        json.dumps({"index.html": {"file": "assets/app-abc123.js"}}),
+        encoding="utf-8",
+    )
+
+    async def scenario():
+        service = await create_local_service(
+            LocalServiceConfig(
+                ServicePaths(
+                    tmp_path / "runs.db",
+                    tmp_path / "tools.db",
+                    tmp_path / "control.db",
+                    tmp_path / "artifacts",
+                ),
+                model="test/model",
+            ),
+            ServiceDependencies(model=Model()),
+        )
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=8765),
+            max_request_bytes=1024,
+            max_list_items=128,
+            web_root=web_root,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                for route in ("/", "/tasks", "/permissions", "/audit", "/archived"):
+                    response = await client.get(route)
+                    assert response.status_code == 200
+                    assert response.headers["cache-control"] == "no-store"
+                    assert response.headers["x-content-type-options"] == "nosniff"
+                    assert response.headers["referrer-policy"] == "no-referrer"
+                    assert response.headers["x-frame-options"] == "DENY"
+                    assert "default-src 'none'" in response.headers["content-security-policy"]
+                    assert "<script" in response.text
+
+                asset = await client.get("/assets/app-abc123.js")
+                assert asset.status_code == 200
+                assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+                assert asset.headers["x-content-type-options"] == "nosniff"
+
+                auth = {"Authorization": f"Bearer {token}"}
+                for route in (
+                    "/unknown",
+                    "/assets/missing.js",
+                    "/assets/%2e%2e/index.html",
+                    "/v1/unknown",
+                    "/v1/artifacts/missing/download?session_id=missing&run_id=missing&submission_id=missing",
+                ):
+                    response = await client.get(route, headers=auth)
+                    assert response.status_code == 404, (route, response.text)
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
     from src.service.api import create_app
 

@@ -11,6 +11,8 @@ harness.toml
 .coverage
 coverage.xml
 htmlcov/
+/build/
+/dist/
 .env
 .env.*
 !.env.example

@@ -39,6 +39,7 @@ from src.service.serialization import (
     session_view,
 )
 from src.service.sse import cursor, event_stream
+from src.service.web import mount_web_ui
 
 
 class _Body(BaseModel):
@@ -420,4 +421,9 @@ def create_app(
         )
 
     app.include_router(routes)
+    selected_web_root = web_root or Path(__file__).with_name("web_dist")
+    if selected_web_root.joinpath("index.html").is_file():
+        mount_web_ui(app, root=selected_web_root)
+    elif web_root is not None:
+        raise ValueError("Web UI assets are unavailable")
     return app

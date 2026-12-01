@@ -23,6 +23,30 @@ jobs:
         with:
           python-version-file: ".python-version"
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend
+        run: npm --prefix web ci
+
+      - name: Test frontend
+        run: npm --prefix web test -- --run
+
+      - name: Check frontend types
+        run: npm --prefix web run typecheck
+
+      - name: Check frontend lint
+        run: npm --prefix web run lint
+
+      - name: Build frontend
+        run: npm --prefix web run build
+
+      - name: Verify packaged frontend is current
+        run: diff -r web/dist src/service/web_dist
+
       - name: Install
         run: uv sync --locked
 
@@ -53,3 +77,6 @@ jobs:
         run: >-
           uv run --locked python -m pytest -vv
           tests/unit/adapters/persistence/test_sqlite_journal.py
+
+      - name: Build Python packages
+        run: uv build
