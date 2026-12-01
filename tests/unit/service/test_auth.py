@@ -74,19 +74,12 @@ def test_local_auth_accepts_valid_browser_token_and_exposes_expiry():
         keyring_token, port=8765, profile_id="daily", browser_sessions=sessions
     )
     grant = sessions.issue_bootstrap()
-    browser_token, expires_at = sessions.exchange(
-        grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    browser_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
 
-    principal = auth.authorize(
-        f"Bearer {browser_token}", "http://127.0.0.1:8765"
-    )
+    principal = auth.authorize(f"Bearer {browser_token}", "http://127.0.0.1:8765")
 
-    assert principal == AuthenticatedPrincipal(
-        "daily", CredentialKind.BROWSER, expires_at
-    )
-    with pytest.raises(AuthenticationError):
-        auth.authorize(f"Bearer {browser_token}", None)
+    assert principal == AuthenticatedPrincipal("daily", CredentialKind.BROWSER, expires_at)
+    assert auth.authorize(f"Bearer {browser_token}", None) == principal
 
 
 def test_local_auth_rejects_expired_browser_token():
@@ -95,9 +88,7 @@ def test_local_auth_rejects_expired_browser_token():
     keyring_token = MemoryTokenStore().load_or_create("default")
     auth = LocalAuthenticator(keyring_token, port=8765, browser_sessions=sessions)
     grant = sessions.issue_bootstrap()
-    browser_token, expires_at = sessions.exchange(
-        grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    browser_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
     clock.current = expires_at
 
     with pytest.raises(AuthenticationError):

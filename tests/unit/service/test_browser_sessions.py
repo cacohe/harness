@@ -36,9 +36,7 @@ def test_bootstrap_is_single_use_and_expires_after_60_seconds() -> None:
     grant = manager.issue_bootstrap()
     assert len(_decoded_bytes(grant)) == 32
 
-    token, expires_at = manager.exchange(
-        grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    token, expires_at = manager.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
     assert len(_decoded_bytes(token)) == 32
     assert expires_at == clock.current + timedelta(hours=12)
 
@@ -55,9 +53,7 @@ def test_browser_token_expires_at_absolute_12_hour_deadline() -> None:
     clock = MutableClock(datetime(2026, 12, 1, tzinfo=UTC))
     manager = _manager(clock)
     grant = manager.issue_bootstrap()
-    token, deadline = manager.exchange(
-        grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    token, deadline = manager.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
 
     clock.current = deadline - timedelta(microseconds=1)
     assert manager.authorize(token) == deadline
@@ -77,16 +73,10 @@ def test_browser_session_storage_evicts_oldest_unused_entries() -> None:
     with pytest.raises(BrowserSessionError):
         manager.exchange(first_grant, origin="http://127.0.0.1:8765", port=8765)
 
-    first_token, _ = manager.exchange(
-        second_grant, origin="http://127.0.0.1:8765", port=8765
-    )
-    second_token, _ = manager.exchange(
-        third_grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    first_token, _ = manager.exchange(second_grant, origin="http://127.0.0.1:8765", port=8765)
+    second_token, _ = manager.exchange(third_grant, origin="http://127.0.0.1:8765", port=8765)
     fourth_grant = manager.issue_bootstrap()
-    third_token, _ = manager.exchange(
-        fourth_grant, origin="http://127.0.0.1:8765", port=8765
-    )
+    third_token, _ = manager.exchange(fourth_grant, origin="http://127.0.0.1:8765", port=8765)
 
     assert manager.authorize(first_token) is None
     assert manager.authorize(second_token) is not None
@@ -127,4 +117,3 @@ def test_errors_never_echo_grants_or_tokens() -> None:
     assert grant not in str(expired.value)
     assert "unknown-secret" not in str(unknown.value)
     assert manager.authorize("browser-token-secret") is None
-

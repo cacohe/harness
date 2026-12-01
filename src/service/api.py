@@ -179,7 +179,11 @@ def create_app(
     async def exchange_browser_session(request: Request) -> JSONResponse:
         if request.headers.get("origin") != authenticator.browser_origin:
             raise AuthenticationError(origin_rejected=True)
-        data = _BrowserExchange.model_validate_json(await _body(request, max_request_bytes))
+        raw = await _body(request, max_request_bytes)
+        try:
+            data = _BrowserExchange.model_validate_json(raw)
+        except (ValidationError, ValueError):
+            raise BrowserSessionError("Browser session authentication failed") from None
         token, expires_at = sessions.exchange(
             data.grant,
             origin=request.headers.get("origin"),

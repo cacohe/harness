@@ -67,9 +67,7 @@ class BrowserSessionManager:
             self._evict_oldest(self._grants, self._max_grants)
             return grant
 
-    def exchange(
-        self, grant: str, *, origin: str | None, port: int
-    ) -> tuple[str, datetime]:
+    def exchange(self, grant: str, *, origin: str | None, port: int) -> tuple[str, datetime]:
         if origin != f"http://127.0.0.1:{port}" or not isinstance(grant, str):
             raise BrowserSessionError(_AUTHENTICATION_FAILED)
         with self._lock:
@@ -131,4 +129,3 @@ class BrowserSessionManager:
         for token, token_record in tuple(self._tokens.items()):
             if token_record.expires_at <= now:
                 self._tokens.pop(token, None)
-

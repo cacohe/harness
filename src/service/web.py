@@ -53,9 +53,7 @@ def mount_web_ui(app: FastAPI, *, root: Path) -> None:
 
     for route in _UI_ROUTES:
         app.add_api_route(route, shell, methods=["GET"], include_in_schema=False)
-    app.add_api_route(
-        "/assets/{asset_path:path}", asset, methods=["GET"], include_in_schema=False
-    )
+    app.add_api_route("/assets/{asset_path:path}", asset, methods=["GET"], include_in_schema=False)
 
 
 def _manifest(root: Path) -> frozenset[str]:

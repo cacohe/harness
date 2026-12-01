@@ -45,9 +45,7 @@ def test_client_creates_browser_session_with_keyring_bearer():
             json={"launch_url": "http://127.0.0.1:8765/#bootstrap=single-use-grant"},
         )
 
-    with LocalApiClient(
-        8765, "keyring-token", transport=httpx.MockTransport(respond)
-    ) as client:
+    with LocalApiClient(8765, "keyring-token", transport=httpx.MockTransport(respond)) as client:
         assert client.create_browser_session() == {
             "launch_url": "http://127.0.0.1:8765/#bootstrap=single-use-grant"
         }
@@ -130,7 +128,9 @@ def test_web_command_uses_generic_recovery_when_service_is_unreachable(tmp_path)
 
     assert result.exit_code == 1
     opened.assert_not_called()
-    assert "Harness could not complete the operation. Check the local configuration." in result.output
+    assert (
+        "Harness could not complete the operation. Check the local configuration." in result.output
+    )
     assert "private endpoint detail" not in result.output
 
 

@@ -291,12 +291,13 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
                     "Origin": "http://127.0.0.1:8765",
                 }
                 assert (
-                    await client.get("/v1/sessions", headers=browser_headers)
+                    await client.get(
+                        "/v1/sessions",
+                        headers={"Authorization": f"Bearer {browser_token}"},
+                    )
                 ).status_code == 200
 
-                browser_issue = await client.post(
-                    "/v1/browser-sessions", headers=browser_headers
-                )
+                browser_issue = await client.post("/v1/browser-sessions", headers=browser_headers)
                 assert browser_issue.status_code == 403
 
                 replay = await client.post(
@@ -307,15 +308,17 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
                 assert replay.status_code == 401
                 assert grant not in replay.text
 
-                malformed = await client.post(
-                    "/v1/browser-sessions/exchange",
-                    content=b'{"grant":',
-                    headers={
-                        "Content-Type": "application/json",
-                        "Origin": "http://127.0.0.1:8765",
-                    },
-                )
-                assert malformed.status_code == 400
+                for content in (b'{"grant":', b"{}", b'{"grant":42}'):
+                    malformed = await client.post(
+                        "/v1/browser-sessions/exchange",
+                        content=content,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": "http://127.0.0.1:8765",
+                        },
+                    )
+                    assert malformed.status_code == 401
+                    assert grant not in malformed.text
 
                 revoked = await client.delete(
                     "/v1/browser-sessions/current", headers=browser_headers
@@ -355,9 +358,7 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
         )
         service = await create_local_service(config, ServiceDependencies(model=Model()))
         keyring_token = MemoryTokenStore().load_or_create("default")
-        browser_sessions = BrowserSessionManager(
-            "default", SystemClock(), token_ttl_seconds=1
-        )
+        browser_sessions = BrowserSessionManager("default", SystemClock(), token_ttl_seconds=1)
         authenticator = LocalAuthenticator(
             keyring_token, port=8765, browser_sessions=browser_sessions
         )
@@ -392,9 +393,7 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
                 params = {"session_id": session, "submission_id": "browser-expiry"}
                 before = asyncio.get_running_loop().time()
                 async with asyncio.timeout(2):
-                    response = await client.get(
-                        f"/v1/runs/{run_id}/events", params=params
-                    )
+                    response = await client.get(f"/v1/runs/{run_id}/events", params=params)
                 assert response.status_code == 200
                 assert asyncio.get_running_loop().time() - before < 1.5
                 assert "event: submission.accepted" in response.text

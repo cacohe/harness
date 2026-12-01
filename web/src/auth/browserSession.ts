@@ -1,4 +1,5 @@
 import { decodeBrowserSession, decodeStoredBrowserSession, type BrowserSession } from "../api/schema";
+import { readBoundedJson } from "../api/json";
 
 export const BROWSER_SESSION_KEY = "harness.browser-session";
 
@@ -30,7 +31,7 @@ export async function exchangeBootstrap(
   if (!response.ok) {
     throw new Error("browser session exchange failed");
   }
-  const session = decodeBrowserSession(await response.json());
+  const session = decodeBrowserSession(await readBoundedJson(response));
   sessionStorage.setItem(BROWSER_SESSION_KEY, JSON.stringify(session));
   return session;
 }

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ApiClient } from "../api/client";
+import { ApiClient, ApiError } from "../api/client";
 import type { BrowserSession } from "../api/schema";
 import {
   clearBrowserSession,
@@ -10,32 +10,72 @@ import {
 import "./app.css";
 
 type AppState =
-  | { kind: "exchanging" }
+  | { kind: "exchanging"; fragment: string }
+  | { kind: "validating"; session: BrowserSession }
   | { kind: "authenticated"; session: BrowserSession }
   | { kind: "missing" }
   | { kind: "unavailable" }
   | { kind: "revocation-uncertain" };
 
 function initialState(): AppState {
-  if (location.hash) return { kind: "exchanging" };
+  if (location.hash) return { kind: "exchanging", fragment: location.hash };
   const session = loadBrowserSession();
-  return session ? { kind: "authenticated", session } : { kind: "missing" };
+  return session ? { kind: "validating", session } : { kind: "missing" };
 }
 
 export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
   const [state, setState] = useState<AppState>(initialState);
+  const exchangeRef = useRef<Promise<BrowserSession> | null>(null);
+  const validationRef = useRef<{ token: string; promise: Promise<unknown> } | null>(null);
 
   useEffect(() => {
     if (state.kind !== "exchanging") return;
     let active = true;
-    exchangeBootstrap(location.hash, fetcher).then(
-      (session) => active && setState({ kind: "authenticated", session }),
+    exchangeRef.current ??= exchangeBootstrap(state.fragment, fetcher);
+    exchangeRef.current.then(
+      (session) => active && setState({ kind: "validating", session }),
       () => active && setState({ kind: "unavailable" }),
     );
     return () => {
       active = false;
     };
-  }, [fetcher, state.kind]);
+  }, [fetcher, state]);
+
+  useEffect(() => {
+    if (state.kind !== "validating") return;
+    let active = true;
+    if (validationRef.current?.token !== state.session.token) {
+      validationRef.current = {
+        token: state.session.token,
+        promise: new ApiClient(state.session, fetcher).request("GET", "/v1/sessions?limit=1"),
+      };
+    }
+    validationRef.current.promise.then(
+      () => active && setState({ kind: "authenticated", session: state.session }),
+      (error) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) {
+          clearBrowserSession();
+          setState({ kind: "missing" });
+        } else {
+          setState({ kind: "unavailable" });
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [fetcher, state]);
+
+  useEffect(() => {
+    if (state.kind !== "authenticated") return;
+    const remaining = Date.parse(state.session.expiresAt) - Date.now();
+    const timer = window.setTimeout(() => {
+      clearBrowserSession();
+      setState({ kind: "missing" });
+    }, Math.max(0, Math.min(remaining, 2_147_483_647)));
+    return () => window.clearTimeout(timer);
+  }, [state]);
 
   async function signOut(session: BrowserSession) {
     try {
@@ -48,7 +88,9 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
     }
   }
 
-  if (state.kind === "exchanging") return <Status title="Opening Harness" detail="Securing this tab…" />;
+  if (state.kind === "exchanging" || state.kind === "validating") {
+    return <Status title="Opening Harness" detail="Securing this tab…" />;
+  }
   if (state.kind === "unavailable") {
     return <Status title="Harness is unavailable" detail="Start harness serve, then run harness web again." />;
   }

@@ -36,4 +36,14 @@ describe("exchangeBootstrap", () => {
     );
     expect(sessionStorage.length).toBe(0);
   });
+
+  it("stops reading an oversized exchange response", async () => {
+    const huge = JSON.stringify({ token: "x".repeat(1_100_000), expires_at: "2099-01-01T00:00:00Z" });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(huge, { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+
+    await expect(exchangeBootstrap("#bootstrap=grant", fetcher)).rejects.toThrow("too large");
+    expect(sessionStorage.length).toBe(0);
+  });
 });

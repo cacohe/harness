@@ -1,7 +1,6 @@
 import { clearBrowserSession } from "../auth/browserSession";
+import { readBoundedJson } from "./json";
 import type { BrowserSession } from "./schema";
-
-const MAX_JSON_CHARS = 1_048_576;
 
 export class ApiError extends Error {
   constructor(
@@ -31,14 +30,14 @@ export class ApiClient {
       cache: "no-store",
     });
     if (response.status === 401) clearBrowserSession();
-    const text = response.status === 204 ? "" : await response.text();
-    if (text.length > MAX_JSON_CHARS) throw new ApiError("response_limit", "Response is too large.", 0);
     let payload: unknown = null;
-    if (text) {
+    if (response.status !== 204) {
       try {
-        payload = JSON.parse(text);
-      } catch {
-        throw new ApiError("protocol_error", "The local service returned invalid JSON.", 0);
+        payload = await readBoundedJson(response);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The local service returned invalid JSON.";
+        const code = message.includes("too large") ? "response_limit" : "protocol_error";
+        throw new ApiError(code, message, 0);
       }
     }
     if (!response.ok) {

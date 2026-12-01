@@ -80,3 +80,22 @@ jobs:
 
       - name: Build Python packages
         run: uv build
+
+      - name: Verify installed wheel Web UI
+        run: |
+          python -m venv .wheel-check
+          .wheel-check/bin/python -m pip install --no-deps dist/*.whl
+          .wheel-check/bin/python - <<'PY'
+          import json
+          from importlib.resources import files
+
+          root = files("src.service").joinpath("web_dist")
+          manifest = json.loads(root.joinpath(".vite/manifest.json").read_text(encoding="utf-8"))
+          assert root.joinpath("index.html").is_file()
+          for item in manifest.values():
+              for name in (item.get("file"), *item.get("css", [])):
+                  if name is not None:
+                      resource = root.joinpath(name)
+                      assert resource.is_file(), name
+                      assert resource.read_bytes(), name
+          PY

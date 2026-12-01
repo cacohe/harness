@@ -107,9 +107,7 @@ class LocalAuthenticator:
     def browser_sessions(self) -> BrowserSessionManager:
         return self._browser_sessions
 
-    def authorize(
-        self, authorization: str | None, origin: str | None
-    ) -> AuthenticatedPrincipal:
+    def authorize(self, authorization: str | None, origin: str | None) -> AuthenticatedPrincipal:
         if not allowed_origin(origin, self._port):
             raise AuthenticationError(origin_rejected=True)
         scheme, _, token = (authorization or "").partition(" ")
@@ -117,8 +115,6 @@ class LocalAuthenticator:
             raise AuthenticationError
         if hmac.compare_digest(token, self._token):
             return AuthenticatedPrincipal(self._profile_id, CredentialKind.KEYRING, None)
-        if origin != self.browser_origin:
-            raise AuthenticationError
         expires_at = self._browser_sessions.authorize(token)
         if expires_at is None:
             raise AuthenticationError
