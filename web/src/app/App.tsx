@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient, ApiError } from "../api/client";
 import type { BrowserSession } from "../api/schema";
@@ -7,6 +7,7 @@ import {
   exchangeBootstrap,
   loadBrowserSession,
 } from "../auth/browserSession";
+import { useSessions } from "../sessions/useSessions";
 import "./app.css";
 
 type AppState =
@@ -106,6 +107,24 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
     return <Status title="Open Harness from the CLI" detail="Run harness web to authorize this tab." />;
   }
 
+  return <AuthenticatedShell session={state.session} fetcher={fetcher} onSignOut={signOut} />;
+}
+
+function AuthenticatedShell({
+  session,
+  fetcher,
+  onSignOut,
+}: {
+  session: BrowserSession;
+  fetcher: typeof fetch;
+  onSignOut: (session: BrowserSession) => Promise<void>;
+}) {
+  const client = useMemo(() => new ApiClient(session, fetcher), [fetcher, session]);
+  const controller = useSessions(client);
+  const selected = controller.sessions.find(
+    (item) => item.session_id === controller.selectedSessionId,
+  );
+
   return (
     <main className="shell">
       <header className="shell__bar">
@@ -113,7 +132,7 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
           <p className="shell__product">Harness</p>
           <h1>Harness is ready</h1>
         </div>
-        <button type="button" onClick={() => void signOut(state.session)}>
+        <button type="button" onClick={() => void onSignOut(session)}>
           Sign out this tab
         </button>
       </header>
@@ -121,7 +140,14 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
         <span className="instrument__rail" aria-hidden="true" />
         <div>
           <h2>Conversation workbench</h2>
-          <p>Your local session is secured. Conversation controls arrive in the next implementation slice.</p>
+          {controller.loading ? <p>Loading local sessions…</p> : null}
+          {!controller.loading && controller.error ? <p>{controller.error}</p> : null}
+          {!controller.loading && !controller.error && !controller.selectedSessionId ? (
+            <p>Create your first session to begin a conversation.</p>
+          ) : null}
+          {!controller.loading && !controller.error && selected ? (
+            <p>Selected session: {selected.title || selected.session_id}</p>
+          ) : null}
         </div>
         <dl>
           <div><dt>Connection</dt><dd>Local</dd></div>

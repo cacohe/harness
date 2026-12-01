@@ -17,6 +17,9 @@ describe("App", () => {
     );
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") throw new TypeError("offline");
+      if (String(_url).startsWith("/v1/tasks?")) {
+        return new Response(JSON.stringify({ tasks: [], next_cursor: null }), { status: 200 });
+      }
       return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
     });
 
@@ -61,8 +64,9 @@ describe("App", () => {
     render(<StrictMode><App fetcher={fetcher} /></StrictMode>);
 
     expect(await screen.findByRole("heading", { name: "Harness is ready" })).toBeVisible();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(fetcher.mock.calls[0][0]).toBe("/v1/browser-sessions/exchange");
-    expect(fetcher.mock.calls[1][0]).toContain("/v1/sessions");
+    expect(
+      fetcher.mock.calls.filter(([url]) => url === "/v1/browser-sessions/exchange"),
+    ).toHaveLength(1);
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/v1/sessions"))).toBe(true);
   });
 });

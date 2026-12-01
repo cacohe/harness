@@ -51,4 +51,13 @@ export class ApiClient {
     }
     return payload as T;
   }
+
+  async requestDecoded<T>(
+    method: string,
+    path: string,
+    decode: (value: unknown) => T,
+    options: RequestInit = {},
+  ): Promise<T> {
+    return decode(await this.request<unknown>(method, path, options));
+  }
 }
