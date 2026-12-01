@@ -1,7 +1,9 @@
 import asyncio
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -9,8 +11,36 @@ from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.execution.errors import RunErrorCode
 from src.core.persistence.journal import JournalError
 from src.service.auth import LocalAuthenticator, MemoryTokenStore
+from src.service.browser_sessions import BrowserSessionManager
 from src.service.composition import ServiceDependencies, create_local_service
 from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
+from src.service.control_store import SessionRecord
+from src.service.sse import event_stream
+
+
+def test_event_stream_ends_at_browser_credential_deadline():
+    class EmptyStore:
+        async def read_events(self, *, run_id, after_id, limit):
+            await asyncio.sleep(10)
+            return []
+
+    async def scenario():
+        async def unsettled():
+            return False
+
+        deadline = datetime.now(UTC) + timedelta(milliseconds=50)
+        stream = event_stream(
+            EmptyStore(),
+            "run",
+            0,
+            poll_seconds=1,
+            is_settled=unsettled,
+            expires_at=deadline,
+        )
+        async with asyncio.timeout(1):
+            assert [chunk async for chunk in stream] == []
+
+    asyncio.run(scenario())
 
 
 def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
@@ -117,7 +147,7 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 assert response.json()["run_id"] == run
                 params = {"session_id": session, "submission_id": "replay"}
                 stream = await client.get(f"/v1/runs/{run}/events", params=params)
-                assert stream.status_code == 200
+                assert stream.status_code == 200, stream.text
                 assert "event: submission.accepted" in stream.text
                 ids = [
                     line.removeprefix("id: ")
@@ -130,6 +160,74 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 )
                 assert "id:" not in replay.text
                 finished = await client.get(f"/v1/runs/{run}", params=params)
+                reader = service._reader
+                calls = []
+
+                class RecordingReader:
+                    async def read_page(self, session_id, before_sequence, limit):
+                        calls.append((session_id.value, before_sequence, limit))
+                        return await reader.read_page(session_id, before_sequence, limit)
+
+                service._reader = RecordingReader()
+                newest_timeline = await client.get(
+                    f"/v1/sessions/{session}/timeline", params={"limit": 1}
+                )
+                assert newest_timeline.status_code == 200
+                assert newest_timeline.headers["cache-control"] == "no-store"
+                newest_payload = newest_timeline.json()
+                assert [item["kind"] for item in newest_payload["interactions"]] == [
+                    "assistant_message"
+                ]
+                assert calls == [(session, None, 1)]
+                older_timeline = await client.get(
+                    f"/v1/sessions/{session}/timeline",
+                    params={
+                        "limit": 1,
+                        "before": newest_payload["next_before_sequence"],
+                    },
+                )
+                older_payload = older_timeline.json()
+                assert [item["kind"] for item in older_payload["interactions"]] == ["user_message"]
+                seen_sequences = {
+                    item["sequence_from"]
+                    for item in newest_payload["interactions"] + older_payload["interactions"]
+                }
+                assert len(seen_sequences) == 2
+                assert (
+                    older_payload["interactions"][0]["sequence_from"]
+                    < newest_payload["interactions"][0]["sequence_from"]
+                )
+                for params_value in (
+                    {"limit": 0},
+                    {"limit": 129},
+                    {"before": 0},
+                    {"before": 1 << 63},
+                    {"before": "invalid"},
+                ):
+                    assert (
+                        await client.get(f"/v1/sessions/{session}/timeline", params=params_value)
+                    ).status_code == 400
+                archived = await client.post(f"/v1/sessions/{session}/archive")
+                assert archived.status_code == 204
+                assert (
+                    await client.get(f"/v1/sessions/{session}/timeline", params={"limit": 1})
+                ).status_code == 404
+                assert (await client.post(f"/v1/sessions/{session}/restore")).status_code == 204
+                assert (
+                    await client.get(f"/v1/sessions/{session}/timeline", params={"limit": 1})
+                ).status_code == 200
+                await service.store.upsert_session(
+                    SessionRecord(
+                        "foreign-session",
+                        "foreign-profile",
+                        None,
+                        "2026-12-01T00:00:00Z",
+                        "2026-12-01T00:00:00Z",
+                    )
+                )
+                assert (
+                    await client.get("/v1/sessions/foreign-session/timeline")
+                ).status_code == 404
                 empty_session = (await client.post("/v1/sessions", json={})).json()["session_id"]
                 recent = await client.get("/v1/tasks", params={"limit": 2})
                 assert recent.status_code == 200
@@ -182,6 +280,269 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 restored = await client.post(f"/v1/sessions/{session}/restore")
                 assert restored.status_code == 204
                 assert (await client.get(f"/v1/runs/{run}", params=params)).status_code == 200
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
+    from src.service.api import create_app
+    from src.service.composition import SystemClock
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        keyring_token = MemoryTokenStore().load_or_create("default")
+        browser_sessions = BrowserSessionManager("default", SystemClock())
+        authenticator = LocalAuthenticator(
+            keyring_token,
+            port=8765,
+            browser_sessions=browser_sessions,
+        )
+        app = create_app(
+            service,
+            authenticator,
+            browser_sessions=browser_sessions,
+            max_request_bytes=1024,
+            max_list_items=128,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                issued = await client.post(
+                    "/v1/browser-sessions",
+                    headers={"Authorization": f"Bearer {keyring_token}"},
+                )
+                assert issued.status_code == 201, issued.text
+                launch_url = issued.json()["launch_url"]
+                parsed = urlsplit(launch_url)
+                assert (parsed.scheme, parsed.hostname, parsed.port, parsed.query) == (
+                    "http",
+                    "127.0.0.1",
+                    8765,
+                    "",
+                )
+                grant = parse_qs(parsed.fragment)["bootstrap"][0]
+
+                for origin in (None, "https://remote.test"):
+                    rejected = await client.post(
+                        "/v1/browser-sessions/exchange",
+                        json={"grant": grant},
+                        headers={} if origin is None else {"Origin": origin},
+                    )
+                    assert rejected.status_code == 403
+                    assert grant not in rejected.text
+
+                exchanged = await client.post(
+                    "/v1/browser-sessions/exchange",
+                    json={"grant": grant},
+                    headers={"Origin": "http://127.0.0.1:8765"},
+                )
+                assert exchanged.status_code == 200
+                assert exchanged.headers["cache-control"] == "no-store"
+                browser_token = exchanged.json()["token"]
+                browser_headers = {
+                    "Authorization": f"Bearer {browser_token}",
+                    "Origin": "http://127.0.0.1:8765",
+                }
+                assert (
+                    await client.get(
+                        "/v1/sessions",
+                        headers={"Authorization": f"Bearer {browser_token}"},
+                    )
+                ).status_code == 200
+
+                browser_issue = await client.post("/v1/browser-sessions", headers=browser_headers)
+                assert browser_issue.status_code == 403
+
+                replay = await client.post(
+                    "/v1/browser-sessions/exchange",
+                    json={"grant": grant},
+                    headers={"Origin": "http://127.0.0.1:8765"},
+                )
+                assert replay.status_code == 401
+                assert grant not in replay.text
+
+                for content in (b'{"grant":', b"{}", b'{"grant":42}'):
+                    malformed = await client.post(
+                        "/v1/browser-sessions/exchange",
+                        content=content,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": "http://127.0.0.1:8765",
+                        },
+                    )
+                    assert malformed.status_code == 401
+                    assert grant not in malformed.text
+
+                revoked = await client.delete(
+                    "/v1/browser-sessions/current", headers=browser_headers
+                )
+                assert revoked.status_code == 204
+                assert (
+                    await client.get("/v1/sessions", headers=browser_headers)
+                ).status_code == 401
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
+    from src.service.api import create_app
+    from src.service.composition import SystemClock
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    class Model:
+        async def complete(self, request):
+            started.set()
+            await finish.wait()
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            model="test/model",
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        keyring_token = MemoryTokenStore().load_or_create("default")
+        browser_sessions = BrowserSessionManager("default", SystemClock(), token_ttl_seconds=1)
+        authenticator = LocalAuthenticator(
+            keyring_token, port=8765, browser_sessions=browser_sessions
+        )
+        app = create_app(
+            service,
+            authenticator,
+            browser_sessions=browser_sessions,
+            max_request_bytes=1024,
+            max_list_items=128,
+            event_poll_seconds=0.01,
+        )
+        grant = browser_sessions.issue_bootstrap()
+        browser_token, _ = browser_sessions.exchange(
+            grant, origin="http://127.0.0.1:8765", port=8765
+        )
+        headers = {
+            "Authorization": f"Bearer {browser_token}",
+            "Origin": "http://127.0.0.1:8765",
+        }
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test", headers=headers
+            ) as client:
+                session = (await client.post("/v1/sessions", json={})).json()["session_id"]
+                submitted = await client.post(
+                    f"/v1/sessions/{session}/messages",
+                    json={"message": "wait", "submission_id": "browser-expiry"},
+                )
+                assert submitted.status_code == 202
+                await asyncio.wait_for(started.wait(), 1)
+                run_id = submitted.json()["run_id"]
+                params = {"session_id": session, "submission_id": "browser-expiry"}
+                before = asyncio.get_running_loop().time()
+                async with asyncio.timeout(2):
+                    response = await client.get(f"/v1/runs/{run_id}/events", params=params)
+                assert response.status_code == 200
+                assert asyncio.get_running_loop().time() - before < 1.5
+                assert "event: submission.accepted" in response.text
+        finally:
+            finish.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
+    from src.service.api import create_app
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    web_root = tmp_path / "web"
+    (web_root / ".vite").mkdir(parents=True)
+    (web_root / "assets").mkdir()
+    (web_root / "index.html").write_text(
+        '<!doctype html><script type="module" src="/assets/app-abc123.js"></script>',
+        encoding="utf-8",
+    )
+    (web_root / "assets" / "app-abc123.js").write_text("export {};", encoding="utf-8")
+    (web_root / ".vite" / "manifest.json").write_text(
+        json.dumps({"index.html": {"file": "assets/app-abc123.js"}}),
+        encoding="utf-8",
+    )
+
+    async def scenario():
+        service = await create_local_service(
+            LocalServiceConfig(
+                ServicePaths(
+                    tmp_path / "runs.db",
+                    tmp_path / "tools.db",
+                    tmp_path / "control.db",
+                    tmp_path / "artifacts",
+                ),
+                model="test/model",
+            ),
+            ServiceDependencies(model=Model()),
+        )
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=8765),
+            max_request_bytes=1024,
+            max_list_items=128,
+            web_root=web_root,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                for route in ("/", "/tasks", "/permissions", "/audit", "/archived"):
+                    response = await client.get(route)
+                    assert response.status_code == 200
+                    assert response.headers["cache-control"] == "no-store"
+                    assert response.headers["x-content-type-options"] == "nosniff"
+                    assert response.headers["referrer-policy"] == "no-referrer"
+                    assert response.headers["x-frame-options"] == "DENY"
+                    assert "default-src 'none'" in response.headers["content-security-policy"]
+                    assert "<script" in response.text
+
+                asset = await client.get("/assets/app-abc123.js")
+                assert asset.status_code == 200
+                assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+                assert asset.headers["x-content-type-options"] == "nosniff"
+
+                auth = {"Authorization": f"Bearer {token}"}
+                for route in (
+                    "/unknown",
+                    "/assets/missing.js",
+                    "/assets/%2e%2e/index.html",
+                    "/v1/unknown",
+                    "/v1/artifacts/missing/download?session_id=missing&run_id=missing&submission_id=missing",
+                ):
+                    response = await client.get(route, headers=auth)
+                    assert response.status_code == 404, (route, response.text)
         finally:
             await service.close()
 

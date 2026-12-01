@@ -25,11 +25,17 @@ root = "."
 在第二个终端打开同一项目目录。
 
 ```powershell
+uv run --locked harness web
 uv run --locked harness chat
 uv run --locked harness --json chat --message "用一句话介绍你自己"
 uv run --locked harness session list
 uv run --locked harness session resume SESSION_ID
 ```
+
+`harness web` 要求 `harness serve` 已经在运行；它会通过本机 API 创建一次性 grant，
+再在默认浏览器中打开 Web UI。浏览器凭据只保存在当前标签页的 `sessionStorage`，最长有效
+12 小时；显式退出、服务重启或凭据到期后，需要重新运行 `harness web`。CLI 不会打印包含
+grant 的启动 URL。
 
 CLI 使用 Windows 凭据管理器中同一 profile 的本地 API 令牌。服务仅绑定
 `127.0.0.1`。请勿通过反向代理或端口转发公开此服务。配置文件中的相对路径以
@@ -88,5 +94,6 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 及产物目录。诊断命令可检查本地配置、数据目录、SQLite 状态和服务可达性。
 
 当前单机版本包含会话聊天、运行控制、产物读取、持久权限/审计，以及显式工作区内的
-文件、搜索、补丁、Git 状态和 Native 命令工具。长期记忆、独立任务队列、删除历史数据、
-Web/MCP 工具和 Web UI 尚未提供。
+文件、搜索、补丁、Git 状态和 Native 命令工具。长期记忆、独立任务队列、删除历史数据及
+Web/MCP 工具尚未提供。当前 Web UI 入口已经具备安全启动流程，后续工作台功能按实施计划
+逐步接入。

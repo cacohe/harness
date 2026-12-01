@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import PurePosixPath, PureWindowsPath
 
 from src.core.artifacts.contracts import ArtifactRef
@@ -8,6 +9,8 @@ from src.core.execution.events import JsonValue
 from src.core.execution.state import RunState, ToolCallState
 from src.service.control_store import ServiceEvent, SessionRecord
 from src.service.permissions import PermissionAudit, PermissionRule
+
+_SAFE_TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 
 def artifact_view(ref: ArtifactRef) -> dict[str, JsonValue]:
@@ -24,7 +27,7 @@ def _tool_view(call: ToolCallState) -> dict[str, JsonValue]:
     approval = call.approval
     return {
         "tool_call_id": call.tool_call_id,
-        "name": call.request.name,
+        "name": safe_tool_name(call.request.name),
         "approval_scope": call.request.approval_scope,
         "workspace_id": call.request.workspace_id,
         "approval_preview": _approval_preview(call),
@@ -52,6 +55,13 @@ def _approval_preview(call: ToolCallState) -> dict[str, JsonValue] | None:
             family = PureWindowsPath(argv[0]).name or PurePosixPath(argv[0]).name
             return {"operation": "command", "command_family": family.casefold()}
     return {"operation": "unclassified"}
+
+
+def safe_tool_name(name: str) -> str:
+    """Return a bounded display label without provider or server prefixes."""
+
+    candidate = name.rsplit("__", 1)[-1]
+    return candidate if _SAFE_TOOL_NAME.fullmatch(candidate) is not None else "tool"
 
 
 def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:

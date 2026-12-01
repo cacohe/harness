@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import httpx
 import pytest
 from click.utils import strip_ansi
@@ -31,6 +33,24 @@ def test_client_preserves_api_error_and_authenticates():
         assert "test-token" not in str(error.value)
 
 
+def test_client_creates_browser_session_with_keyring_bearer():
+    from src.cli.client import LocalApiClient
+
+    def respond(request):
+        assert request.method == "POST"
+        assert request.url.path == "/v1/browser-sessions"
+        assert request.headers["authorization"] == "Bearer keyring-token"
+        return httpx.Response(
+            201,
+            json={"launch_url": "http://127.0.0.1:8765/#bootstrap=single-use-grant"},
+        )
+
+    with LocalApiClient(8765, "keyring-token", transport=httpx.MockTransport(respond)) as client:
+        assert client.create_browser_session() == {
+            "launch_url": "http://127.0.0.1:8765/#bootstrap=single-use-grant"
+        }
+
+
 def test_cli_help_exposes_session_and_server_commands():
     from src.cli.main import app
     from typer.testing import CliRunner
@@ -39,6 +59,7 @@ def test_cli_help_exposes_session_and_server_commands():
     assert result.exit_code == 0
     for command in (
         "serve",
+        "web",
         "chat",
         "session",
         "task",
@@ -61,6 +82,79 @@ def test_cli_help_exposes_session_and_server_commands():
     assert "list" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "revoke" in CliRunner().invoke(app, ["permission", "--help"]).output
     assert "list" in CliRunner().invoke(app, ["audit", "--help"]).output
+
+
+def test_web_command_opens_once_without_printing_bootstrap(tmp_path):
+    from src.cli.main import app
+    from typer.testing import CliRunner
+
+    config = tmp_path / "harness.toml"
+    config.write_text('model = "test/model"\nport = 8765\n', encoding="utf-8")
+    launch_url = "http://127.0.0.1:8765/#bootstrap=single-use-grant"
+
+    with (
+        patch("src.cli.main.KeyringTokenStore.load_or_create", return_value="keyring-token"),
+        patch(
+            "src.cli.main.LocalApiClient.create_browser_session",
+            return_value={"launch_url": launch_url},
+        ),
+        patch("src.cli.main.webbrowser.open", return_value=True) as opened,
+    ):
+        result = CliRunner().invoke(app, ["--config", str(config), "web"])
+
+    assert result.exit_code == 0
+    opened.assert_called_once_with(launch_url, new=2)
+    assert result.output.strip() == "Opened the local Harness UI."
+    assert "single-use-grant" not in result.output
+
+
+def test_web_command_uses_generic_recovery_when_service_is_unreachable(tmp_path):
+    from src.cli.client import ApiError
+    from src.cli.main import app
+    from typer.testing import CliRunner
+
+    config = tmp_path / "harness.toml"
+    config.write_text('model = "test/model"\nport = 8765\n', encoding="utf-8")
+
+    with (
+        patch("src.cli.main.KeyringTokenStore.load_or_create", return_value="keyring-token"),
+        patch(
+            "src.cli.main.LocalApiClient.create_browser_session",
+            side_effect=ApiError("connection_error", "private endpoint detail", 0),
+        ),
+        patch("src.cli.main.webbrowser.open") as opened,
+    ):
+        result = CliRunner().invoke(app, ["--config", str(config), "web"])
+
+    assert result.exit_code == 1
+    opened.assert_not_called()
+    assert (
+        "Harness could not complete the operation. Check the local configuration." in result.output
+    )
+    assert "private endpoint detail" not in result.output
+
+
+def test_web_command_rejects_nonlocal_launch_url(tmp_path):
+    from src.cli.main import app
+    from typer.testing import CliRunner
+
+    config = tmp_path / "harness.toml"
+    config.write_text('model = "test/model"\nport = 8765\n', encoding="utf-8")
+    remote_url = "https://remote.test/#bootstrap=private-grant"
+
+    with (
+        patch("src.cli.main.KeyringTokenStore.load_or_create", return_value="keyring-token"),
+        patch(
+            "src.cli.main.LocalApiClient.create_browser_session",
+            return_value={"launch_url": remote_url},
+        ),
+        patch("src.cli.main.webbrowser.open") as opened,
+    ):
+        result = CliRunner().invoke(app, ["--config", str(config), "web"])
+
+    assert result.exit_code == 1
+    opened.assert_not_called()
+    assert "private-grant" not in result.output
 
 
 def test_client_sends_bounded_permission_audit_and_remembered_approval_requests():

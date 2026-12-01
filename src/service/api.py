@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,7 +21,13 @@ from src.core.execution.errors import RunErrorCode
 from src.core.execution.state import RunStatus
 from src.core.persistence.journal import JournalError
 from src.core.tools.policy import PolicyEffect
-from src.service.auth import AuthenticationError, LocalAuthenticator
+from src.service.auth import (
+    AuthenticatedPrincipal,
+    AuthenticationError,
+    CredentialKind,
+    LocalAuthenticator,
+)
+from src.service.browser_sessions import BrowserSessionError, BrowserSessionManager
 from src.service.control_store import ControlStoreError
 from src.service.facade import LocalAgentService, UnknownSessionError
 from src.service.permissions import PermissionLifetime
@@ -31,6 +39,8 @@ from src.service.serialization import (
     session_view,
 )
 from src.service.sse import cursor, event_stream
+from src.service.timeline import timeline_page_view
+from src.service.web import mount_web_ui
 
 
 class _Body(BaseModel):
@@ -60,6 +70,10 @@ class _PermissionCreate(_Body):
     tool_call_id: str
     effect: Literal["allow", "deny"]
     lifetime: Literal["session", "always"]
+
+
+class _BrowserExchange(_Body):
+    grant: str
 
 
 class _BadRequest(ValueError):
@@ -95,6 +109,8 @@ def create_app(
     max_request_bytes: int,
     max_list_items: int,
     event_poll_seconds: float = 0.25,
+    browser_sessions: BrowserSessionManager | None = None,
+    web_root: Path | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -104,9 +120,14 @@ def create_app(
             await service.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    sessions = browser_sessions or authenticator.browser_sessions
+    if sessions is not authenticator.browser_sessions:
+        raise ValueError("Authenticator and API must share browser sessions")
 
-    async def authorize(request: Request) -> None:
-        authenticator.authorize(request.headers.get("authorization"), request.headers.get("origin"))
+    async def authorize(request: Request) -> AuthenticatedPrincipal:
+        return authenticator.authorize(
+            request.headers.get("authorization"), request.headers.get("origin")
+        )
 
     routes = APIRouter(prefix="/v1", dependencies=[Depends(authorize)])
 
@@ -119,6 +140,10 @@ def create_app(
     @app.exception_handler(_BodyTooLarge)
     async def body_limit(_request: Request, _exc: Exception) -> JSONResponse:
         return _error(413, "request_too_large", "Request body exceeds the configured size.")
+
+    @app.exception_handler(BrowserSessionError)
+    async def browser_auth_error(_request: Request, _exc: Exception) -> JSONResponse:
+        return _error(401, "unauthorized", "Local credentials are required.")
 
     @app.exception_handler(ValueError)
     @app.exception_handler(ValidationError)
@@ -151,6 +176,44 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.post("/v1/browser-sessions/exchange")
+    async def exchange_browser_session(request: Request) -> JSONResponse:
+        if request.headers.get("origin") != authenticator.browser_origin:
+            raise AuthenticationError(origin_rejected=True)
+        raw = await _body(request, max_request_bytes)
+        try:
+            data = _BrowserExchange.model_validate_json(raw)
+        except (ValidationError, ValueError):
+            raise BrowserSessionError("Browser session authentication failed") from None
+        token, expires_at = sessions.exchange(
+            data.grant,
+            origin=request.headers.get("origin"),
+            port=urlsplit(authenticator.browser_origin).port or 0,
+        )
+        return JSONResponse(
+            {"token": token, "expires_at": expires_at.isoformat()},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @routes.post("/browser-sessions", status_code=201)
+    async def create_browser_session(
+        principal: AuthenticatedPrincipal = Depends(authorize),
+    ) -> JSONResponse:
+        if principal.kind is not CredentialKind.KEYRING:
+            return _error(403, "keyring_required", "Keyring credentials are required.")
+        grant = sessions.issue_bootstrap()
+        return JSONResponse(
+            {"launch_url": f"{authenticator.browser_origin}/#bootstrap={grant}"},
+            status_code=201,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @routes.delete("/browser-sessions/current", status_code=204)
+    async def revoke_browser_session(request: Request) -> Response:
+        _scheme, _separator, token = (request.headers.get("authorization") or "").partition(" ")
+        sessions.revoke(token)
+        return Response(status_code=204)
+
     @routes.post("/sessions", status_code=201)
     async def create_session(request: Request) -> JSONResponse:
         raw = await _body(request, max_request_bytes)
@@ -175,6 +238,21 @@ def create_app(
     async def restore_session(session_id: str) -> Response:
         await service.set_session_archived(session_id, archived=False)
         return Response(status_code=204)
+
+    @routes.get("/sessions/{session_id}/timeline")
+    async def timeline(
+        session_id: str,
+        limit: int = max_list_items,
+        before: int | None = None,
+    ) -> JSONResponse:
+        if (
+            not 1 <= limit <= max_list_items
+            or before is not None
+            and not 1 <= before <= (1 << 63) - 1
+        ):
+            raise _BadRequest
+        page = await service.read_timeline(session_id, before_sequence=before, limit=limit)
+        return JSONResponse(timeline_page_view(page), headers={"Cache-Control": "no-store"})
 
     @routes.get("/sessions/{session_id}/run")
     async def current_run(session_id: str) -> JSONResponse:
@@ -220,6 +298,7 @@ def create_app(
         run_id: str,
         session_id: str,
         submission_id: str,
+        principal: AuthenticatedPrincipal = Depends(authorize),
         after: str | None = None,
     ) -> StreamingResponse:
         header = request.headers.get("last-event-id")
@@ -241,6 +320,7 @@ def create_app(
                 after_id,
                 poll_seconds=event_poll_seconds,
                 is_settled=settled,
+                expires_at=principal.expires_at,
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
@@ -361,4 +441,9 @@ def create_app(
         )
 
     app.include_router(routes)
+    selected_web_root = web_root or Path(__file__).with_name("web_dist")
+    if selected_web_root.joinpath("index.html").is_file():
+        mount_web_ui(app, root=selected_web_root)
+    elif web_root is not None:
+        raise ValueError("Web UI assets are unavailable")
     return app

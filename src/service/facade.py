@@ -9,6 +9,7 @@ from src.application.agent import Agent, AgentSession
 from src.application.runtime import RuntimeBusyError
 from src.core.artifacts.contracts import ArtifactRef, ArtifactRepository
 from src.core.artifacts.lifecycle import ArtifactOwnershipStore
+from src.core.context.contracts import ConversationPage, ConversationReader
 from src.core.execution.errors import RunErrorCode
 from src.core.execution.state import RunState, RunStatus
 from src.core.ids import Clock, IdGenerator, ProfileId, RunId, SessionId, SubmissionId
@@ -33,6 +34,7 @@ class LocalAgentService:
         agent: Agent,
         store: SQLiteControlStore,
         journal: RunJournal,
+        reader: ConversationReader,
         ids: IdGenerator,
         clock: Clock,
         repository: ArtifactRepository,
@@ -42,6 +44,7 @@ class LocalAgentService:
         self._agent = agent
         self.store = store
         self._journal = journal
+        self._reader = reader
         self._ids = ids
         self._clock = clock
         self._repository = repository
@@ -106,6 +109,12 @@ class LocalAgentService:
         return await self.store.list_sessions(
             limit=limit, before=before, profile_id=self._agent.profile_id.value, archived=archived
         )
+
+    async def read_timeline(
+        self, session_id: str, *, before_sequence: int | None, limit: int
+    ) -> ConversationPage:
+        await self._owned(session_id)
+        return await self._reader.read_page(SessionId(session_id), before_sequence, limit)
 
     async def set_session_archived(self, session_id: str, *, archived: bool) -> None:
         async with self._lock:

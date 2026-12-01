@@ -90,6 +90,9 @@ class LocalApiClient:
     def create_session(self, title: str | None = None) -> dict[str, Any]:
         return _object(self.request("POST", "/v1/sessions", json={"title": title}))
 
+    def create_browser_session(self) -> dict[str, Any]:
+        return _object(self.request("POST", "/v1/browser-sessions"))
+
     def list_sessions(self, *, archived: bool = False) -> dict[str, Any]:
         return _object(self.request("GET", "/v1/sessions", params={"archived": archived}))
 
