@@ -47,7 +47,8 @@ export class ApiClient {
     const headers = new Headers(options.headers);
     headers.set("Authorization", `Bearer ${this.session.token}`);
     headers.set("Accept", "application/json");
-    const response = await this.fetcher(path, {
+    const fetcher = this.fetcher;
+    const response = await fetcher(path, {
       ...options,
       method,
       headers,
