@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 
 from src.service.control_store import SQLiteControlStore
 from src.service.serialization import event_view
@@ -20,6 +21,37 @@ def cursor(value: str | None) -> int:
 
 
 async def event_stream(
+    store: SQLiteControlStore,
+    run_id: str,
+    after_id: int,
+    *,
+    poll_seconds: float,
+    is_settled: Callable[[], Awaitable[bool]],
+    expires_at: datetime | None = None,
+) -> AsyncIterator[bytes]:
+    stream = _unbounded_event_stream(
+        store,
+        run_id,
+        after_id,
+        poll_seconds=poll_seconds,
+        is_settled=is_settled,
+    )
+    if expires_at is None:
+        async for chunk in stream:
+            yield chunk
+        return
+    remaining = (expires_at - datetime.now(UTC)).total_seconds()
+    if remaining <= 0:
+        return
+    try:
+        async with asyncio.timeout(remaining):
+            async for chunk in stream:
+                yield chunk
+    except TimeoutError:
+        return
+
+
+async def _unbounded_event_stream(
     store: SQLiteControlStore,
     run_id: str,
     after_id: int,
