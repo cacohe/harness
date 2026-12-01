@@ -14,6 +14,7 @@ from src.service.auth import LocalAuthenticator, MemoryTokenStore
 from src.service.browser_sessions import BrowserSessionManager
 from src.service.composition import ServiceDependencies, create_local_service
 from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
+from src.service.control_store import SessionRecord
 from src.service.sse import event_stream
 
 
@@ -159,6 +160,74 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 )
                 assert "id:" not in replay.text
                 finished = await client.get(f"/v1/runs/{run}", params=params)
+                reader = service._reader
+                calls = []
+
+                class RecordingReader:
+                    async def read_page(self, session_id, before_sequence, limit):
+                        calls.append((session_id.value, before_sequence, limit))
+                        return await reader.read_page(session_id, before_sequence, limit)
+
+                service._reader = RecordingReader()
+                newest_timeline = await client.get(
+                    f"/v1/sessions/{session}/timeline", params={"limit": 1}
+                )
+                assert newest_timeline.status_code == 200
+                assert newest_timeline.headers["cache-control"] == "no-store"
+                newest_payload = newest_timeline.json()
+                assert [item["kind"] for item in newest_payload["interactions"]] == [
+                    "assistant_message"
+                ]
+                assert calls == [(session, None, 1)]
+                older_timeline = await client.get(
+                    f"/v1/sessions/{session}/timeline",
+                    params={
+                        "limit": 1,
+                        "before": newest_payload["next_before_sequence"],
+                    },
+                )
+                older_payload = older_timeline.json()
+                assert [item["kind"] for item in older_payload["interactions"]] == ["user_message"]
+                seen_sequences = {
+                    item["sequence_from"]
+                    for item in newest_payload["interactions"] + older_payload["interactions"]
+                }
+                assert len(seen_sequences) == 2
+                assert (
+                    older_payload["interactions"][0]["sequence_from"]
+                    < newest_payload["interactions"][0]["sequence_from"]
+                )
+                for params_value in (
+                    {"limit": 0},
+                    {"limit": 129},
+                    {"before": 0},
+                    {"before": 1 << 63},
+                    {"before": "invalid"},
+                ):
+                    assert (
+                        await client.get(f"/v1/sessions/{session}/timeline", params=params_value)
+                    ).status_code == 400
+                archived = await client.post(f"/v1/sessions/{session}/archive")
+                assert archived.status_code == 204
+                assert (
+                    await client.get(f"/v1/sessions/{session}/timeline", params={"limit": 1})
+                ).status_code == 404
+                assert (await client.post(f"/v1/sessions/{session}/restore")).status_code == 204
+                assert (
+                    await client.get(f"/v1/sessions/{session}/timeline", params={"limit": 1})
+                ).status_code == 200
+                await service.store.upsert_session(
+                    SessionRecord(
+                        "foreign-session",
+                        "foreign-profile",
+                        None,
+                        "2026-12-01T00:00:00Z",
+                        "2026-12-01T00:00:00Z",
+                    )
+                )
+                assert (
+                    await client.get("/v1/sessions/foreign-session/timeline")
+                ).status_code == 404
                 empty_session = (await client.post("/v1/sessions", json={})).json()["session_id"]
                 recent = await client.get("/v1/tasks", params={"limit": 2})
                 assert recent.status_code == 200

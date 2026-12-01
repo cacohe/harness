@@ -39,6 +39,7 @@ from src.service.serialization import (
     session_view,
 )
 from src.service.sse import cursor, event_stream
+from src.service.timeline import timeline_page_view
 from src.service.web import mount_web_ui
 
 
@@ -237,6 +238,21 @@ def create_app(
     async def restore_session(session_id: str) -> Response:
         await service.set_session_archived(session_id, archived=False)
         return Response(status_code=204)
+
+    @routes.get("/sessions/{session_id}/timeline")
+    async def timeline(
+        session_id: str,
+        limit: int = max_list_items,
+        before: int | None = None,
+    ) -> JSONResponse:
+        if (
+            not 1 <= limit <= max_list_items
+            or before is not None
+            and not 1 <= before <= (1 << 63) - 1
+        ):
+            raise _BadRequest
+        page = await service.read_timeline(session_id, before_sequence=before, limit=limit)
+        return JSONResponse(timeline_page_view(page), headers={"Cache-Control": "no-store"})
 
     @routes.get("/sessions/{session_id}/run")
     async def current_run(session_id: str) -> JSONResponse:
