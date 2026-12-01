@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api/client";
 import {
   decodeRunView,
+  decodeSessionView,
   decodeSessionsResponse,
   decodeTasksResponse,
   type RunView,
@@ -20,7 +21,10 @@ export type SessionController = {
   tasks: TaskView[];
   selectedSessionId: string | null;
   currentRun: RunView | null;
+  creating: boolean;
+  mutationError: string | null;
   selectSession: (sessionId: string) => void;
+  createSession: () => Promise<void>;
 };
 
 export function useSessions(client: ApiClient): SessionController {
@@ -30,6 +34,8 @@ export function useSessions(client: ApiClient): SessionController {
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [currentRun, setCurrentRun] = useState<RunView | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const loadRef = useRef<
     Promise<[SessionView[], { tasks: TaskView[]; next_cursor: string | null }]>
   >(null);
@@ -77,7 +83,14 @@ export function useSessions(client: ApiClient): SessionController {
         { signal: controller.signal },
       )
       .then(
-        (run) => setCurrentRun(run),
+        (run) => {
+          if (
+            !controller.signal.aborted &&
+            (run === null || run.session_id === selectedSessionId)
+          ) {
+            setCurrentRun(run);
+          }
+        },
         () => {
           if (!controller.signal.aborted) setError("The selected session could not be loaded.");
         },
@@ -95,6 +108,31 @@ export function useSessions(client: ApiClient): SessionController {
     [sessions],
   );
 
+  const createSession = useCallback(async () => {
+    if (creating) return;
+    setCreating(true);
+    setMutationError(null);
+    try {
+      const created = await client.requestDecoded(
+        "POST",
+        "/v1/sessions",
+        decodeSessionView,
+        {
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      setSessions((value) => [created, ...value.filter((item) => item.session_id !== created.session_id)]);
+      setCurrentRun(null);
+      setSelectedSessionId(created.session_id);
+      localStorage.setItem(SELECTED_SESSION_KEY, created.session_id);
+    } catch {
+      setMutationError("A new session could not be created.");
+    } finally {
+      setCreating(false);
+    }
+  }, [client, creating]);
+
   return {
     loading,
     error,
@@ -102,6 +140,9 @@ export function useSessions(client: ApiClient): SessionController {
     tasks,
     selectedSessionId,
     currentRun,
+    creating,
+    mutationError,
     selectSession,
+    createSession,
   };
 }

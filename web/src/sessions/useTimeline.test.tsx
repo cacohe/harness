@@ -61,4 +61,60 @@ describe("useTimeline", () => {
     await waitFor(() => expect(firstSignal?.aborted).toBe(true));
     await waitFor(() => expect(result.current.loading).toBe(false));
   });
+
+  it("reloads the newest page after a committed run changes the conversation", async () => {
+    let version = 1;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+      page([message(version, `message-${version}`)], null),
+    );
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useTimeline(client, "session"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    version = 2;
+    await act(() => result.current.refresh());
+
+    expect(result.current.interactions.map((item) => item.text)).toEqual(["message-2"]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains visible history when a refresh temporarily fails", async () => {
+    let requests = 0;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+      requests += 1;
+      if (requests === 1) return page([message(1, "visible")], null);
+      return new Response(
+        JSON.stringify({ error: { code: "unavailable", message: "retry" } }),
+        { status: 503 },
+      );
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useTimeline(client, "session"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.refresh());
+
+    expect(result.current.interactions.map((item) => item.text)).toEqual(["visible"]);
+    expect(result.current.error).toMatch(/refresh/i);
+  });
+
+  it("aborts a manual refresh when the workbench unmounts", async () => {
+    let requests = 0;
+    const refresh: { signal?: AbortSignal } = {};
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      requests += 1;
+      if (requests === 1) return page([], null);
+      if (init?.signal) refresh.signal = init.signal;
+      return await new Promise<Response>(() => undefined);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result, unmount } = renderHook(() => useTimeline(client, "session"));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => { void result.current.refresh(); });
+    await waitFor(() => expect(refresh.signal).toBeDefined());
+    unmount();
+
+    expect(refresh.signal?.aborted).toBe(true);
+  });
 });

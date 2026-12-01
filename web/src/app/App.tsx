@@ -150,7 +150,17 @@ function AuthenticatedShell({
           {controller.loading ? <p>Loading local sessions…</p> : null}
           {!controller.loading && controller.error ? <p>{controller.error}</p> : null}
           {!controller.loading && !controller.error && !controller.selectedSessionId ? (
-            <p>Create your first session to begin a conversation.</p>
+            <>
+              <p>Create your first session to begin a conversation.</p>
+              {controller.mutationError ? <p role="alert">{controller.mutationError}</p> : null}
+              <button
+                type="button"
+                onClick={() => void controller.createSession()}
+                disabled={controller.creating}
+              >
+                {controller.creating ? "Creating session…" : "Create session"}
+              </button>
+            </>
           ) : null}
           {!controller.loading && !controller.error && selected ? <p>Opening {selected.title || selected.session_id}…</p> : null}
         </div>

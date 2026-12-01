@@ -19,8 +19,19 @@ export type WorkbenchProps = {
 };
 
 export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
+  return (
+    <SelectedSessionWorkbench
+      key={selectedSessionId}
+      client={client}
+      sessions={sessions}
+      selectedSessionId={selectedSessionId}
+    />
+  );
+}
+
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
   const timeline = useTimeline(client, selectedSessionId);
-  const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun);
+  const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
     () => localStorage.getItem(SESSIONS_KEY) === "true",
   );

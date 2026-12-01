@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import { decodeTimelinePage, type TimelineInteraction, type TimelinePage } from "../api/types";
@@ -19,6 +19,7 @@ export type TimelineController = {
   error: string | null;
   hasOlder: boolean;
   loadOlder: () => Promise<void>;
+  refresh: () => Promise<void>;
 };
 
 export function useTimeline(client: ApiClient, sessionId: string): TimelineController {
@@ -31,10 +32,57 @@ export function useTimeline(client: ApiClient, sessionId: string): TimelineContr
     usedCursors: new Set(),
   });
   const current = state.sessionId === sessionId ? state : null;
+  const newestRequest = useRef<AbortController | null>(null);
+
+  const refresh = useCallback(async () => {
+    newestRequest.current?.abort();
+    const controller = new AbortController();
+    newestRequest.current = controller;
+    try {
+      const page = await client.requestDecoded(
+        "GET",
+        `/v1/sessions/${encodeURIComponent(sessionId)}/timeline?limit=64`,
+        decodeTimelinePage,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setState({
+        sessionId,
+        pages: [page],
+        loading: false,
+        loadingOlder: false,
+        error: null,
+        usedCursors: new Set(page.next_before_sequence ? [page.next_before_sequence] : []),
+      });
+    } catch {
+      if (controller.signal.aborted) return;
+      setState((value) =>
+        value.sessionId === sessionId && value.pages.length > 0
+          ? {
+              ...value,
+              loading: false,
+              loadingOlder: false,
+              error: "Conversation history could not be refreshed.",
+            }
+          : {
+              sessionId,
+              pages: [],
+              loading: false,
+              loadingOlder: false,
+              error: "Conversation history could not be loaded.",
+              usedCursors: new Set(),
+            },
+      );
+    } finally {
+      if (newestRequest.current === controller) newestRequest.current = null;
+    }
+  }, [client, sessionId]);
 
   useEffect(() => {
     const controller = new AbortController();
-    client
+    newestRequest.current?.abort();
+    newestRequest.current = controller;
+    void client
       .requestDecoded(
         "GET",
         `/v1/sessions/${encodeURIComponent(sessionId)}/timeline?limit=64`,
@@ -65,7 +113,10 @@ export function useTimeline(client: ApiClient, sessionId: string): TimelineContr
           });
         },
       );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      newestRequest.current?.abort();
+    };
   }, [client, sessionId]);
 
   const interactions = useMemo(() => {
@@ -122,5 +173,6 @@ export function useTimeline(client: ApiClient, sessionId: string): TimelineContr
     error: current?.error ?? null,
     hasOlder: cursor !== null,
     loadOlder,
+    refresh,
   };
 }

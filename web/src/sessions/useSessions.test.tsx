@@ -33,6 +33,73 @@ function json(value: unknown): Response {
 }
 
 describe("useSessions", () => {
+  it("creates and selects the first session explicitly", async () => {
+    const created = {
+      session_id: "session-new",
+      profile_id: "default",
+      title: null,
+      created_at: "2026-12-01T03:00:00Z",
+      updated_at: "2026-12-01T03:00:00Z",
+    };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (String(url).startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (url === "/v1/sessions" && init?.method === "POST") return json(created);
+      if (url === "/v1/sessions/session-new/run") return json(null);
+      throw new Error(`unexpected URL ${String(url)}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.createSession());
+
+    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toContainEqual([
+      "/v1/sessions",
+      "POST",
+    ]);
+    await waitFor(() =>
+      expect(result.current.sessions).toEqual([{ ...created, archived: false }]),
+    );
+    expect(result.current.error).toBeNull();
+    expect(result.current.selectedSessionId).toBe("session-new");
+    expect(localStorage.getItem(SELECTED_SESSION_KEY)).toBe("session-new");
+  });
+
+  it("keeps session creation retryable after a temporary failure", async () => {
+    let attempts = 0;
+    const created = {
+      session_id: "session-retry",
+      profile_id: "default",
+      title: null,
+      created_at: "2026-12-01T03:00:00Z",
+      updated_at: "2026-12-01T03:00:00Z",
+    };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (String(url).startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (url === "/v1/sessions" && init?.method === "POST") {
+        attempts += 1;
+        return attempts === 1
+          ? new Response(JSON.stringify({ error: { code: "unavailable", message: "retry" } }), { status: 503 })
+          : json(created);
+      }
+      if (url === "/v1/sessions/session-retry/run") return json(null);
+      throw new Error(`unexpected URL ${String(url)}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.createSession());
+    expect(result.current.error).toBeNull();
+    expect(result.current.mutationError).toMatch(/could not be created/i);
+
+    await act(() => result.current.createSession());
+    await waitFor(() => expect(result.current.selectedSessionId).toBe("session-retry"));
+    expect(result.current.mutationError).toBeNull();
+  });
+
   it("loads sessions and tasks once, selects deterministically, and stores only the id", async () => {
     localStorage.setItem(SELECTED_SESSION_KEY, "session-a");
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {

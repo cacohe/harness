@@ -60,4 +60,27 @@ export class RunController {
     }
     return { run: await this.refresh(), reconciled };
   }
+
+  async decide(toolCallId: string, approved: boolean): Promise<MutationResult> {
+    if (!this.run) return { run: await this.refresh(), reconciled: true };
+    let reconciled = false;
+    try {
+      await this.client.requestDecoded(
+        "POST",
+        `/v1/runs/${encodeURIComponent(this.run.run_id)}/approvals/${encodeURIComponent(toolCallId)}`,
+        decodeRunView,
+        {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: this.sessionId,
+            submission_id: this.run.submission_id,
+            approved,
+          }),
+        },
+      );
+    } catch {
+      reconciled = true;
+    }
+    return { run: await this.refresh(), reconciled };
+  }
 }

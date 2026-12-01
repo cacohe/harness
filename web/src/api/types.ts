@@ -102,19 +102,19 @@ export type RunEvent = {
 export function decodeSessionsResponse(value: unknown): SessionView[] {
   const root = record(value, ["sessions"]);
   if (!Array.isArray(root.sessions)) invalid();
-  return root.sessions.map((item) => {
-    const source = record(item, ["created_at", "profile_id", "session_id", "title", "updated_at"]);
-    const created_at = timestamp(source.created_at);
-    const updated_at = timestamp(source.updated_at);
-    return {
-      session_id: text(source.session_id),
-      profile_id: text(source.profile_id),
-      title: nullableText(source.title),
-      created_at,
-      updated_at,
-      archived: false,
-    };
-  });
+  return root.sessions.map(decodeSessionView);
+}
+
+export function decodeSessionView(value: unknown): SessionView {
+  const source = record(value, ["created_at", "profile_id", "session_id", "title", "updated_at"]);
+  return {
+    session_id: text(source.session_id),
+    profile_id: text(source.profile_id),
+    title: nullableText(source.title),
+    created_at: timestamp(source.created_at),
+    updated_at: timestamp(source.updated_at),
+    archived: false,
+  };
 }
 
 export function decodeTasksResponse(value: unknown): { tasks: TaskView[]; next_cursor: string | null } {

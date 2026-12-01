@@ -5,8 +5,16 @@ export function SessionPane({ sessions }: { sessions: SessionController }) {
     <nav className="workbench__sessions" aria-label="Sessions">
       <div className="pane-heading">
         <h2>Sessions</h2>
-        <button type="button" className="quiet-button">+ New</button>
+        <button
+          type="button"
+          className="quiet-button"
+          onClick={() => void sessions.createSession()}
+          disabled={sessions.creating}
+        >
+          {sessions.creating ? "Creating…" : "+ New"}
+        </button>
       </div>
+      {sessions.mutationError ? <p role="alert">{sessions.mutationError}</p> : null}
       <ul>
         {sessions.sessions.map((session) => (
           <li key={session.session_id}>

@@ -26,7 +26,12 @@ export function ConversationPane({ timeline, currentRun }: { timeline: TimelineC
           </button>
         ) : null}
         {timeline.loading ? <p role="status">Loading conversation…</p> : null}
-        {timeline.error ? <p role="alert">{timeline.error}</p> : null}
+        {timeline.error ? (
+          <>
+            <p role="alert">{timeline.error}</p>
+            <button type="button" onClick={() => void timeline.refresh()}>Retry history</button>
+          </>
+        ) : null}
         <div className="conversation__timeline">
           {timeline.interactions.map((interaction) => (
             <Interaction key={`${interaction.sequence_from}-${interaction.sequence_through}`} interaction={interaction} />
