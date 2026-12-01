@@ -1,0 +1,56 @@
+import { useState } from "react";
+
+import type { ApiClient } from "../api/client";
+import type { SessionController } from "../sessions/useSessions";
+import { useTimeline } from "../sessions/useTimeline";
+import { ConversationPane } from "./ConversationPane";
+import { RunContextPane } from "./RunContextPane";
+import { SessionPane } from "./SessionPane";
+import "./workbench.css";
+
+const CONTEXT_KEY = "harness.run-context-collapsed";
+const SESSIONS_KEY = "harness.sessions-collapsed";
+
+export type WorkbenchProps = {
+  client: ApiClient;
+  sessions: SessionController;
+  selectedSessionId: string;
+};
+
+export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
+  const timeline = useTimeline(client, selectedSessionId);
+  const [sessionsCollapsed, setSessionsCollapsed] = useState(
+    () => localStorage.getItem(SESSIONS_KEY) === "true",
+  );
+  const [contextCollapsed, setContextCollapsed] = useState(
+    () => localStorage.getItem(CONTEXT_KEY) === "true",
+  );
+
+  function toggleSessions() {
+    setSessionsCollapsed((value) => {
+      localStorage.setItem(SESSIONS_KEY, String(!value));
+      return !value;
+    });
+  }
+
+  function toggleContext() {
+    setContextCollapsed((value) => {
+      localStorage.setItem(CONTEXT_KEY, String(!value));
+      return !value;
+    });
+  }
+
+  return (
+    <div className={`workbench ${sessionsCollapsed ? "workbench--sessions-collapsed" : ""} ${contextCollapsed ? "workbench--context-collapsed" : ""}`}>
+      <button type="button" className="pane-toggle pane-toggle--sessions" onClick={toggleSessions} aria-expanded={!sessionsCollapsed}>
+        {sessionsCollapsed ? "Show sessions" : "Hide sessions"}
+      </button>
+      {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
+      <ConversationPane timeline={timeline} />
+      {!contextCollapsed ? <RunContextPane run={sessions.currentRun} /> : null}
+      <button type="button" className="pane-toggle pane-toggle--context" onClick={toggleContext} aria-expanded={!contextCollapsed}>
+        {contextCollapsed ? "Show run context" : "Collapse run context"}
+      </button>
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ import {
   loadBrowserSession,
 } from "../auth/browserSession";
 import { useSessions } from "../sessions/useSessions";
+import { Workbench } from "../workbench/Workbench";
 import "./app.css";
 
 type AppState =
@@ -136,7 +137,13 @@ function AuthenticatedShell({
           Sign out this tab
         </button>
       </header>
-      <section className="instrument" aria-label="Local agent status">
+      {controller.selectedSessionId && !controller.loading && !controller.error ? (
+        <Workbench
+          client={client}
+          sessions={controller}
+          selectedSessionId={controller.selectedSessionId}
+        />
+      ) : <section className="instrument" aria-label="Local agent status">
         <span className="instrument__rail" aria-hidden="true" />
         <div>
           <h2>Conversation workbench</h2>
@@ -145,15 +152,13 @@ function AuthenticatedShell({
           {!controller.loading && !controller.error && !controller.selectedSessionId ? (
             <p>Create your first session to begin a conversation.</p>
           ) : null}
-          {!controller.loading && !controller.error && selected ? (
-            <p>Selected session: {selected.title || selected.session_id}</p>
-          ) : null}
+          {!controller.loading && !controller.error && selected ? <p>Opening {selected.title || selected.session_id}…</p> : null}
         </div>
         <dl>
           <div><dt>Connection</dt><dd>Local</dd></div>
           <div><dt>Credential</dt><dd>Tab scoped</dd></div>
         </dl>
-      </section>
+      </section>}
     </main>
   );
 }
