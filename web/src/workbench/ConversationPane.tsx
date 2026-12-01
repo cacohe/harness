@@ -1,10 +1,12 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
+import type { CurrentRunController } from "../runs/useCurrentRun";
 
-export function ConversationPane({ timeline }: { timeline: TimelineController }) {
+export function ConversationPane({ timeline, currentRun }: { timeline: TimelineController; currentRun: CurrentRunController }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [message, setMessage] = useState("");
 
   async function loadOlder() {
     const container = scrollRef.current;
@@ -31,10 +33,17 @@ export function ConversationPane({ timeline }: { timeline: TimelineController })
           ))}
         </div>
       </div>
-      <form className="composer" onSubmit={(event) => event.preventDefault()}>
+      <form className="composer" onSubmit={(event) => {
+        event.preventDefault();
+        const submitted = message.trim();
+        if (!submitted || currentRun.busy) return;
+        setMessage("");
+        void currentRun.submit(submitted);
+      }}>
         <label htmlFor="message">Message</label>
-        <textarea id="message" rows={3} placeholder="Continue this session…" />
-        <button type="submit" disabled>Send</button>
+        <textarea id="message" rows={3} placeholder="Continue this session…" value={message} onChange={(event) => setMessage(event.target.value)} />
+        <button type="submit" disabled={currentRun.busy || !message.trim()}>Send</button>
+        {currentRun.notice ? <p role="status">{currentRun.notice}</p> : null}
       </form>
     </section>
   );

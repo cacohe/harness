@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
 import { useTimeline } from "../sessions/useTimeline";
+import { useCurrentRun } from "../runs/useCurrentRun";
 import { ConversationPane } from "./ConversationPane";
 import { RunContextPane } from "./RunContextPane";
 import { SessionPane } from "./SessionPane";
@@ -19,6 +20,7 @@ export type WorkbenchProps = {
 
 export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
   const timeline = useTimeline(client, selectedSessionId);
+  const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
     () => localStorage.getItem(SESSIONS_KEY) === "true",
   );
@@ -46,8 +48,8 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
         {sessionsCollapsed ? "Show sessions" : "Hide sessions"}
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
-      <ConversationPane timeline={timeline} />
-      {!contextCollapsed ? <RunContextPane run={sessions.currentRun} /> : null}
+      <ConversationPane timeline={timeline} currentRun={currentRun} />
+      {!contextCollapsed ? <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
       <button type="button" className="pane-toggle pane-toggle--context" onClick={toggleContext} aria-expanded={!contextCollapsed}>
         {contextCollapsed ? "Show run context" : "Collapse run context"}
       </button>

@@ -88,6 +88,17 @@ export type TimelinePage = {
   next_before_sequence: number | null;
 };
 
+export type RunEvent = {
+  event_id: number;
+  kind: string;
+  session_id: string;
+  run_id: string;
+  status: string;
+  journal_version: number;
+  journal_sequence: number;
+  created_at: string;
+};
+
 export function decodeSessionsResponse(value: unknown): SessionView[] {
   const root = record(value, ["sessions"]);
   if (!Array.isArray(root.sessions)) invalid();
@@ -165,6 +176,29 @@ export function decodeTimelinePage(value: unknown): TimelinePage {
     interactions: root.interactions.map(decodeTimelineInteraction),
     next_before_sequence:
       root.next_before_sequence === null ? null : integer(root.next_before_sequence, 1),
+  };
+}
+
+export function decodeRunEvent(value: unknown): RunEvent {
+  const source = record(value, [
+    "created_at",
+    "event_id",
+    "journal_sequence",
+    "journal_version",
+    "kind",
+    "run_id",
+    "session_id",
+    "status",
+  ]);
+  return {
+    event_id: integer(source.event_id, 1),
+    kind: text(source.kind),
+    session_id: text(source.session_id),
+    run_id: text(source.run_id),
+    status: text(source.status),
+    journal_version: integer(source.journal_version, 0),
+    journal_sequence: integer(source.journal_sequence, 0),
+    created_at: timestamp(source.created_at),
   };
 }
 

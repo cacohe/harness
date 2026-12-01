@@ -19,17 +19,7 @@ export class ApiClient {
   ) {}
 
   async request<T>(method: string, path: string, options: RequestInit = {}): Promise<T> {
-    if (!path.startsWith("/v1/")) throw new Error("invalid API path");
-    const headers = new Headers(options.headers);
-    headers.set("Authorization", `Bearer ${this.session.token}`);
-    headers.set("Accept", "application/json");
-    const response = await this.fetcher(path, {
-      ...options,
-      method,
-      headers,
-      cache: "no-store",
-    });
-    if (response.status === 401) clearBrowserSession();
+    const response = await this.fetchResponse(method, path, options);
     let payload: unknown = null;
     if (response.status !== 204) {
       try {
@@ -50,6 +40,21 @@ export class ApiClient {
       throw new ApiError(code, message, response.status);
     }
     return payload as T;
+  }
+
+  async fetchResponse(method: string, path: string, options: RequestInit = {}): Promise<Response> {
+    if (!path.startsWith("/v1/")) throw new Error("invalid API path");
+    const headers = new Headers(options.headers);
+    headers.set("Authorization", `Bearer ${this.session.token}`);
+    headers.set("Accept", "application/json");
+    const response = await this.fetcher(path, {
+      ...options,
+      method,
+      headers,
+      cache: "no-store",
+    });
+    if (response.status === 401) clearBrowserSession();
+    return response;
   }
 
   async requestDecoded<T>(
