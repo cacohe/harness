@@ -19,8 +19,10 @@
 uv sync --locked
 ```
 
-Harness 不隐式读取环境变量，也不在 Core 中选择模型、数据库或工作目录。调用方可以自行读取
-`.env`，然后显式构造 adapter 和 `ApplicationConfig`。
+Core 不选择模型、数据库或工作目录，Harness 也不会自动加载 `.env` 文件。库调用方可以
+自行读取 `.env`，然后显式构造 adapter 和 `ApplicationConfig`。本地服务从
+`harness.toml` 读取模型和存储配置；模型供应商凭据从服务进程的环境中读取。参见
+[单机服务指南](docs/local-agent.md)。
 
 ## 异步 API 与显式组合
 

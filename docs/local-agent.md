@@ -1,15 +1,30 @@
 # 单机 Harness 服务和 CLI
 
-需要 Windows、Python 3.11+ 和 uv。选择 LiteLLM 支持且自己有访问权限的模型，在
-启动服务的终端中配置该供应商所需的环境变量。样例采用 OpenAI 模型，凭据从
-`OPENAI_API_KEY` 环境变量读取。
+需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
+`openai/gpt-4o-mini`；先确认自己的账户可访问该模型，并在启动服务的同一个终端设置
+`OPENAI_API_KEY`。使用其他 LiteLLM 模型时，修改 `harness.toml` 中的 `model`，
+并提供相应供应商所需的凭据。
 
 ```powershell
 uv sync --locked
 Copy-Item harness.example.toml harness.toml
+```
+
+启动前先检查 `harness.toml` 的 `[[workspaces]]`，确认 `root` 只指向你愿意授权的目录。
+然后在同一终端运行：
+
+```powershell
+$env:OPENAI_API_KEY = "your-api-key"
 uv run --locked harness doctor
 uv run --locked harness serve
 ```
+
+将示例值替换为自己的密钥。`harness.toml` 保存模型、端口、数据路径和可信工作区；
+Harness 不会自动读取 `.env` 或 `.env.example`。`doctor` 检查配置格式、现有数据库状态、
+产物目录可写性和服务可达性；`model_configured: true` 仅表示配置了模型名称，
+不验证 API Key 或模型访问权限。首次启动前显示 `service_reachable: false` 是正常的；
+若产物目录尚未创建，`artifact_directory_writable: false` 也可能出现，目录将在 `serve`
+启动时创建。
 
 样例配置显式把当前项目目录设为可信工作区：
 
@@ -22,7 +37,8 @@ root = "."
 只配置你愿意让 Agent 读取和修改的项目目录；不要把用户主目录、磁盘根目录或凭据目录
 设为工作区。未配置 `[[workspaces]]` 时，本地文件和命令工具不会暴露给模型。
 
-在第二个终端打开同一项目目录。
+保持 `harness serve` 运行，在第二个终端打开同一仓库目录。按需要选择 Web UI 或 CLI；
+`harness chat` 会进入交互模式，使用 `/exit` 返回终端后再运行其他命令。
 
 ```powershell
 uv run --locked harness web
@@ -94,6 +110,6 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 及产物目录。诊断命令可检查本地配置、数据目录、SQLite 状态和服务可达性。
 
 当前单机版本包含会话聊天、运行控制、产物读取、持久权限/审计，以及显式工作区内的
-文件、搜索、补丁、Git 状态和 Native 命令工具。长期记忆、独立任务队列、删除历史数据及
-Web/MCP 工具尚未提供。当前 Web UI 入口已经具备安全启动流程，后续工作台功能按实施计划
-逐步接入。
+文件、搜索、补丁、Git 状态和 Native 命令工具。Web UI 已提供会话列表、对话历史、
+消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
+长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。

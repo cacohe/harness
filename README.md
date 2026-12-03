@@ -19,7 +19,7 @@ The project is in the `0.x` stage. It exposes only the current architecture and 
 uv sync --locked
 ```
 
-The Harness does not read environment variables implicitly, nor does Core choose a model, database, or working directory. Callers may load `.env` themselves and then explicitly construct adapters and `ApplicationConfig`.
+Core does not choose a model, database, or working directory, and Harness does not load `.env` files automatically. Library callers may load `.env` themselves and explicitly construct adapters and `ApplicationConfig`. The local service reads model and storage settings from `harness.toml`; its model provider reads the corresponding credential from the service process environment. See the [local agent guide](docs/local-agent.md).
 
 ## Async API and Explicit Composition
 
