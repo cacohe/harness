@@ -35,3 +35,42 @@ dt { color: #95a7af; } dd { margin: 0; font-family: "Cascadia Code", monospace; 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.shell--desktop {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  background: #101317;
+}
+
+.shell--desktop .shell__bar {
+  align-items: center;
+  padding: .65rem 1.25rem;
+  background: #151b20;
+}
+
+.shell--desktop .shell__bar h1 {
+  font-size: 1.15rem;
+  letter-spacing: -.02em;
+}
+
+.shell--desktop .shell__bar button { padding: .4rem .7rem; }
+
+.shell--desktop .instrument {
+  align-self: center;
+  grid-template-columns: 1fr;
+  width: min(32rem, calc(100% - 4rem));
+  margin: 0 auto;
+  border-radius: .65rem;
+}
+
+.shell--desktop .instrument button,
+.shell--desktop .composer button[type="submit"] {
+  background: #a8ebda;
+  border-color: #a8ebda;
+  color: #102a24;
+}
+
+.shell--desktop button:disabled { opacity: .6; cursor: default; }
