@@ -113,3 +113,21 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 文件、搜索、补丁、Git 状态和 Native 命令工具。Web UI 已提供会话列表、对话历史、
 消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
 长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
+
+## 桌面窗口
+
+桌面模式在 Electron 窗口中打开会话工作台，支持新建和恢复会话、发送消息、查看运行状态、
+审批工具调用和取消运行。开发版从源码检出启动。需要 Python 3.11+、uv、Node.js 24
+和可运行 Electron 的图形桌面。
+
+```sh
+uv sync --locked
+npm --prefix desktop ci
+npm --prefix desktop exec -- install-electron
+uv run --locked harness --config harness.toml desktop
+```
+
+沿用上文的模型配置及服务进程凭据。Linux 或 macOS 上可用
+`cp harness.example.toml harness.toml` 创建配置。桌面命令自己启动服务，关闭窗口即关闭
+服务，会话数据按配置保留。若同一配置已有 `harness serve` 进程，请先停止它。桌面模式使用
+进程内认证，Windows 凭据管理器仅用于原有的独立服务和 CLI 模式。
