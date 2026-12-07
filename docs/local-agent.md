@@ -1,6 +1,8 @@
 # 单机 Harness 服务和 CLI
 
-需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
+桌面用户可直接按下文的[桌面预览版](#桌面预览版源码启动)启动，在窗口内设置模型凭据。
+
+独立服务和 CLI 需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
 `openai/gpt-4o-mini`；先确认自己的账户可访问该模型，并在启动服务的同一个终端设置
 `OPENAI_API_KEY`。使用其他 LiteLLM 模型时，修改 `harness.toml` 中的 `model`，
 并提供相应供应商所需的凭据。
@@ -127,10 +129,21 @@ npm --prefix desktop exec -- install-electron
 uv run --locked harness --config harness.toml desktop
 ```
 
-沿用上文的模型配置及服务进程凭据。Linux 或 macOS 上可用
+Linux 或 macOS 上可用
 `cp harness.example.toml harness.toml` 创建配置。桌面命令自己启动服务，关闭窗口即关闭
 服务，会话数据按配置保留。若同一配置已有 `harness serve` 进程，请先停止它。桌面模式使用
-进程内认证，Windows 凭据管理器仅用于原有的独立服务和 CLI 模式。
+进程内令牌授权窗口访问本地服务。
+
+### 在桌面配置模型
+
+1. 打开 **Model settings**。首次使用缺少云端凭据时，按钮显示 **Configure model API key**。打开会话后，入口在消息输入框上方。
+2. 输入模型名，例如 `openai/gpt-4o-mini` 或账号可访问的 `anthropic/<模型名>`。OpenAI 兼容服务使用 `openai/<服务提供的模型名>`，并填写 API base URL，例如 `http://127.0.0.1:8000/v1`。远程自定义地址使用 HTTPS。无需认证的本地端点可留空 API key。
+3. 输入 API key，选择 **Test connection**。这会用当前表单向该模型发送一次简短请求，可能产生供应商费用。测试失败时检查提示，当前配置仍可使用。
+4. 选择 **Save settings**，在当前会话中发送一条消息。关闭并重新启动桌面后可继续使用。要更换 Key，在相同供应商和地址下输入新值并保存；要删除，选中 **Remove stored key for this endpoint** 后保存。
+
+桌面首次使用 `harness.toml` 的模型。保存后，桌面使用该 `profile_id` 的模型及地址。Windows 将偏好保存在 `%APPDATA%/agent-harness/`，其他平台使用 `$XDG_CONFIG_HOME/agent-harness/` 或 `~/.config/agent-harness/`。JSON 仅包含模型和地址。删除对应配置文件可恢复项目模型。
+
+密钥按 profile、供应商及端点分别保存在 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service。测试时新输入的 Key 优先，其次是该端点的已存 Key。供应商默认地址还可回退到 `OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`；自定义地址单独取 Key。系统凭据库不可用时，解锁它后再保存 Key，或在默认供应商地址使用环境变量。独立 `harness serve` 继续按项目配置和进程环境启动。
 
 桌面运行期间，现有 CLI 管理命令无法连接桌面服务，因为它们读取 Windows 凭据管理器中的
 令牌，而桌面服务使用独立的内存令牌。需要导出产物、查看审计或撤销权限时，先关闭桌面窗口，

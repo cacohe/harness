@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
 
-export function ConversationPane({ timeline, currentRun }: { timeline: TimelineController; currentRun: CurrentRunController }) {
+export function ConversationPane({ timeline, currentRun, settings }: { settings?: ReactNode; timeline: TimelineController; currentRun: CurrentRunController }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState("");
 
@@ -38,6 +38,7 @@ export function ConversationPane({ timeline, currentRun }: { timeline: TimelineC
           ))}
         </div>
       </div>
+      {settings && <div className="conversation__settings">{settings}</div>}
       <form className="composer" onSubmit={(event) => {
         event.preventDefault();
         const submitted = message.trim();

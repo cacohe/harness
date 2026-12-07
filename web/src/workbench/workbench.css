@@ -84,3 +84,6 @@
 .shell--desktop .workbench__sessions { resize: none; }
 .shell--desktop .composer textarea { border-radius: .5rem; }
 .shell--desktop .conversation__timeline { overflow-wrap: anywhere; }
+
+.conversation:has(.conversation__settings) { grid-template-rows: minmax(0, 1fr) auto auto; }
+.conversation__settings { padding: .4rem 1rem 0; }

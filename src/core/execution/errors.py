@@ -7,6 +7,9 @@ MAX_FAILURE_DETAIL_BYTES = 65_536
 class RunErrorCode(StrEnum):
     CONTEXT_BUDGET_EXCEEDED = "context_budget_exceeded"
     MODEL_FAILED = "model_failed"
+    MODEL_CONFIG_MISSING = "model_config_missing"
+    MODEL_AUTH_FAILED = "model_auth_failed"
+    MODEL_UNREACHABLE = "model_unreachable"
     TOOL_FAILED = "tool_failed"
     TOOL_TIMED_OUT = "tool_timed_out"
     ARTIFACT_FAILED = "artifact_failed"
@@ -19,6 +22,9 @@ class RunErrorCode(StrEnum):
 _PUBLIC_MESSAGES = {
     RunErrorCode.CONTEXT_BUDGET_EXCEEDED: "The required context exceeds the input budget.",
     RunErrorCode.MODEL_FAILED: "Model request failed.",
+    RunErrorCode.MODEL_CONFIG_MISSING: "Open Model settings and enter a provider API key.",
+    RunErrorCode.MODEL_AUTH_FAILED: "The provider rejected authentication. Check the API key and model access.",
+    RunErrorCode.MODEL_UNREACHABLE: "Could not reach the model provider. Check the base URL and network.",
     RunErrorCode.TOOL_FAILED: "Tool call failed.",
     RunErrorCode.TOOL_TIMED_OUT: "Tool call timed out.",
     RunErrorCode.ARTIFACT_FAILED: "Artifact operation failed.",
@@ -54,3 +60,9 @@ class InvalidTransition(ValueError):
     def __init__(self, code: RunErrorCode = RunErrorCode.INVARIANT_VIOLATION) -> None:
         self.failure = RunFailure(code)
         super().__init__(self.failure.message)
+
+
+class ModelAccessError(RuntimeError):
+    def __init__(self, code: RunErrorCode):
+        self.code = code
+        super().__init__(_PUBLIC_MESSAGES[code])

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import litellm
 
 from src.core.context.model import (
@@ -17,6 +18,7 @@ from src.core.context.model import (
     ModelToolCall,
     ModelUsage,
 )
+from src.core.execution.errors import ModelAccessError, RunErrorCode
 from src.core.tools.contracts import ToolSpec
 
 Completion = Callable[..., Awaitable[object]]
@@ -160,11 +162,23 @@ class LiteLLMModelGateway:
             raise
         except ModelProviderError:
             raise
+        except (litellm.AuthenticationError, litellm.PermissionDeniedError):
+            raise ModelAccessError(RunErrorCode.MODEL_AUTH_FAILED) from None
+        except (litellm.APIConnectionError, litellm.Timeout):
+            raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
         except TimeoutError:
             raise ModelTimeoutError("Model request timed out") from None
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ModelProtocolError("Model response was invalid") from None
-        except Exception:
+        except Exception as error:
+            # LiteLLM wraps some SDK connection failures in InternalServerError.
+            cause: BaseException | None = error
+            seen: set[int] = set()
+            while cause is not None and id(cause) not in seen:
+                if isinstance(cause, (httpx.TransportError, ConnectionError, TimeoutError)):
+                    raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
+                seen.add(id(cause))
+                cause = cause.__cause__ or cause.__context__
             raise ModelTransportError("Model request failed") from None
 
     def _parse(self, response: object) -> ModelResponse:

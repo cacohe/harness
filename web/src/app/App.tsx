@@ -9,6 +9,7 @@ import {
 } from "../auth/browserSession";
 import { useSessions } from "../sessions/useSessions";
 import { Workbench } from "../workbench/Workbench";
+import { ModelSettings } from "./ModelSettings";
 import "./app.css";
 
 type AppState =
@@ -138,12 +139,18 @@ function AuthenticatedShell({
             <h1>Harness is ready</h1>
           </>}
         </div>
-        <button type="button" onClick={() => void onSignOut(session)}>
-          {desktop ? "Sign out" : "Sign out this tab"}
-        </button>
+        <div className="shell__actions">
+          {desktop && (!controller.selectedSessionId || controller.loading || controller.error) && (
+            <ModelSettings client={client} />
+          )}
+          <button type="button" onClick={() => void onSignOut(session)}>
+            {desktop ? "Sign out" : "Sign out this tab"}
+          </button>
+        </div>
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench
+          desktop={desktop}
           client={client}
           sessions={controller}
           selectedSessionId={controller.selectedSessionId}

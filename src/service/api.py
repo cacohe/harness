@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,13 +12,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from src.adapters.model.litellm import ModelProviderError
 from src.application.runtime import (
     ApplicationClosedError,
     RuntimeBusyError,
     SessionCapacityError,
     SessionOwnershipError,
 )
-from src.core.execution.errors import RunErrorCode
+from src.core.context.model import ModelMessage, ModelRequest, ModelRole
+from src.core.execution.errors import ModelAccessError, RunErrorCode
 from src.core.execution.state import RunStatus
 from src.core.persistence.journal import JournalError
 from src.core.tools.policy import PolicyEffect
@@ -30,6 +33,7 @@ from src.service.auth import (
 from src.service.browser_sessions import BrowserSessionError, BrowserSessionManager
 from src.service.control_store import ControlStoreError
 from src.service.facade import LocalAgentService, UnknownSessionError
+from src.service.model_settings import DesktopModelSettings, Endpoint, SettingsError
 from src.service.permissions import PermissionLifetime
 from src.service.serialization import (
     artifact_view,
@@ -72,6 +76,13 @@ class _PermissionCreate(_Body):
     lifetime: Literal["session", "always"]
 
 
+class _ModelSettings(_Body):
+    model: str
+    api_base: str = ""
+    api_key: str = ""
+    remove_key: bool = False
+
+
 class _BrowserExchange(_Body):
     grant: str
 
@@ -109,6 +120,7 @@ def create_app(
     max_request_bytes: int,
     max_list_items: int,
     event_poll_seconds: float = 0.25,
+    model_settings: DesktopModelSettings | None = None,
     browser_sessions: BrowserSessionManager | None = None,
     web_root: Path | None = None,
 ) -> FastAPI:
@@ -213,6 +225,63 @@ def create_app(
         _scheme, _separator, token = (request.headers.get("authorization") or "").partition(" ")
         sessions.revoke(token)
         return Response(status_code=204)
+
+    if model_settings is not None:
+        settings = model_settings
+
+        @app.exception_handler(SettingsError)
+        async def settings_error(_request: Request, error: SettingsError) -> JSONResponse:
+            return _error(400, "model_settings", str(error))
+
+        async def candidate(request: Request) -> tuple[Endpoint, str, bool]:
+            data = _ModelSettings.model_validate_json(
+                await _body(request, min(32768, max_request_bytes))
+            )
+            key = data.api_key.strip()
+            if len(key.encode()) > 16384 or (data.remove_key and key):
+                raise SettingsError("Enter a new key or select Remove stored key.")
+            return Endpoint.parse(data.model, data.api_base), key, data.remove_key
+
+        @routes.get("/model-settings")
+        async def read_model_settings() -> JSONResponse:
+            return JSONResponse(
+                await asyncio.to_thread(settings.view), headers={"Cache-Control": "no-store"}
+            )
+
+        @routes.put("/model-settings")
+        async def save_model_settings(request: Request) -> Response:
+            args = await candidate(request)
+            try:
+                await asyncio.to_thread(settings.save, *args)
+            except (OSError, RuntimeError):
+                raise SettingsError(
+                    "Could not write model preferences. Check file access and retry."
+                ) from None
+            return Response(status_code=204)
+
+        @routes.post("/model-settings/test")
+        async def test_model_settings(request: Request) -> Response:
+            args = await candidate(request)
+            resolved = await asyncio.to_thread(settings.resolve, *args)
+            try:
+                await resolved.gateway(32).complete(
+                    ModelRequest((ModelMessage(ModelRole.USER, "Reply OK."),))
+                )
+            except ModelAccessError as error:
+                return _error(422, error.code.value, str(error))
+            except TimeoutError:
+                return _error(
+                    422,
+                    "model_unreachable",
+                    "Connection timed out. Check the base URL and network.",
+                )
+            except ModelProviderError:
+                return _error(
+                    422,
+                    "model_failed",
+                    "The provider could not complete the test. Check the model name and endpoint.",
+                )
+            return Response(status_code=204)
 
     @routes.post("/sessions", status_code=201)
     async def create_session(request: Request) -> JSONResponse:

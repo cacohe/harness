@@ -25,17 +25,23 @@ def _service_locks(config: LocalServiceConfig) -> Iterator[None]:
 
 @asynccontextmanager
 async def local_server(
-    config: LocalServiceConfig, tokens: TokenStore
+    config: LocalServiceConfig, tokens: TokenStore, *, desktop: bool = False
 ) -> AsyncIterator[tuple[uvicorn.Server, LocalAuthenticator]]:
     import uvicorn
 
     from src.service.api import create_app
     from src.service.composition import create_local_service
+    from src.service.model_settings import DesktopModelSettings, settings_file
 
     with _service_locks(config):
         token = tokens.load_or_create(config.profile_id)
         authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
-        service = await create_local_service(config)
+        settings = (
+            DesktopModelSettings(settings_file(config.profile_id), config.model)
+            if desktop
+            else None
+        )
+        service = await create_local_service(config, model_settings=settings)
         try:
             server = uvicorn.Server(
                 uvicorn.Config(
@@ -43,6 +49,7 @@ async def local_server(
                         service,
                         authenticator,
                         max_request_bytes=config.max_request_bytes,
+                        model_settings=settings,
                         max_list_items=config.max_list_items,
                         event_poll_seconds=config.event_poll_seconds,
                     ),

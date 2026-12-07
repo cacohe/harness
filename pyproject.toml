@@ -9,7 +9,7 @@ dependencies = [
     "litellm",
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
-    "keyring>=25,<27; sys_platform == 'win32'",
+    "keyring>=25,<27",
     "pathspec>=0.12,<2",
     "rich>=13,<16",
     "typer>=0.15,<1",
