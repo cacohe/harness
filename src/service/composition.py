@@ -140,7 +140,10 @@ async def create_local_service(
         ids = dependencies.ids or UuidIds()
         clock = dependencies.clock or SystemClock()
         model = dependencies.model or LiteLLMModelGateway(
-            config.model, max_output_tokens=app_config.context_budget.reserved_output_tokens
+            config.model,
+            max_output_tokens=app_config.context_budget.reserved_output_tokens,
+            api_key=config.api_key,
+            api_base=config.api_base,
         )
 
         def request_factory(state: RunState, message: str) -> ContextRequest:
@@ -175,5 +178,15 @@ async def create_local_service(
         await store.close()
         raise
     return LocalAgentService(
-        agent, store, journal, journal, ids, clock, repository, journal, policy
+        agent,
+        store,
+        journal,
+        journal,
+        ids,
+        clock,
+        repository,
+        journal,
+        policy,
+        config.model,
+        config.workspaces,
     )

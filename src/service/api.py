@@ -214,6 +214,19 @@ def create_app(
         sessions.revoke(token)
         return Response(status_code=204)
 
+    @routes.get("/context")
+    async def context() -> JSONResponse:
+        return JSONResponse(
+            {
+                "model": service.model,
+                "workspaces": [
+                    {"workspace_id": w.workspace_id, "root": str(w.root)}
+                    for w in service.workspaces
+                ],
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
     @routes.post("/sessions", status_code=201)
     async def create_session(request: Request) -> JSONResponse:
         raw = await _body(request, max_request_bytes)

@@ -1,15 +1,33 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, type SetStateAction } from "react";
 
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
 
-export function ConversationPane({ timeline, currentRun }: { timeline: TimelineController; currentRun: CurrentRunController }) {
+import { RunFeedback, ToolBatch } from "./RunFeedback";
+
+type ConversationProps = {
+  timeline: TimelineController;
+  currentRun: CurrentRunController;
+  message: string;
+  setMessage: (change: SetStateAction<string>) => void;
+  onAccepted: () => void;
+};
+
+export function ConversationPane({ timeline, currentRun, message, setMessage, onAccepted }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [message, setMessage] = useState("");
+  const pinnedToBottom = useRef(true);
+  const latestSequence = timeline.interactions.at(-1)?.sequence_through;
+  const canSend = !currentRun.busy && (!currentRun.run || currentRun.run.terminal);
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (container && pinnedToBottom.current) container.scrollTop = container.scrollHeight;
+  }, [latestSequence, currentRun.run?.run_id, currentRun.run?.journal_version]);
 
   async function loadOlder() {
     const container = scrollRef.current;
+    pinnedToBottom.current = false;
     const priorHeight = container?.scrollHeight ?? 0;
     await timeline.loadOlder();
     requestAnimationFrame(() => {
@@ -19,7 +37,10 @@ export function ConversationPane({ timeline, currentRun }: { timeline: TimelineC
 
   return (
     <section className="conversation" aria-label="Conversation">
-      <div className="conversation__scroll" ref={scrollRef}>
+      <div className="conversation__scroll" ref={scrollRef} onScroll={(event) => {
+        const container = event.currentTarget;
+        pinnedToBottom.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 32;
+      }}>
         {timeline.hasOlder ? (
           <button type="button" className="load-older" onClick={() => void loadOlder()} disabled={timeline.loadingOlder}>
             {timeline.loadingOlder ? "Loading…" : "Load older messages"}
@@ -33,21 +54,30 @@ export function ConversationPane({ timeline, currentRun }: { timeline: TimelineC
           </>
         ) : null}
         <div className="conversation__timeline">
+          {!timeline.loading && !timeline.error && !timeline.interactions.length && !currentRun.run ? (
+            <h2 className="conversation__empty">What would you like to work on?</h2>
+          ) : null}
           {timeline.interactions.map((interaction) => (
             <Interaction key={`${interaction.sequence_from}-${interaction.sequence_through}`} interaction={interaction} />
           ))}
+          <RunFeedback currentRun={currentRun} />
         </div>
       </div>
       <form className="composer" onSubmit={(event) => {
         event.preventDefault();
         const submitted = message.trim();
-        if (!submitted || currentRun.busy) return;
-        setMessage("");
-        void currentRun.submit(submitted);
+        if (!submitted || !canSend) return;
+        pinnedToBottom.current = true;
+        void currentRun.submit(submitted).then((accepted) => {
+          if (accepted) {
+            setMessage((latest) => latest === message ? "" : latest);
+            onAccepted();
+          }
+        });
       }}>
         <label htmlFor="message">Message</label>
         <textarea id="message" rows={3} placeholder="Continue this session…" value={message} onChange={(event) => setMessage(event.target.value)} />
-        <button type="submit" disabled={currentRun.busy || !message.trim()}>Send</button>
+        <button type="submit" disabled={!canSend || !message.trim()}>Send</button>
         {currentRun.notice ? <p role="status">{currentRun.notice}</p> : null}
       </form>
     </section>
@@ -56,19 +86,7 @@ export function ConversationPane({ timeline, currentRun }: { timeline: TimelineC
 
 function Interaction({ interaction }: { interaction: TimelineInteraction }) {
   if (interaction.kind === "tool_batch") {
-    return (
-      <section className="interaction interaction--tools" aria-label="Committed tool batch">
-        {interaction.text ? <p>{interaction.text}</p> : null}
-        <ul>
-          {interaction.tools.map((tool) => (
-            <li key={tool.tool_call_id}>
-              <strong>{tool.name}</strong> <span>{tool.status}</span>
-              {tool.summary ? <p>{tool.summary}</p> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
+    return <ToolBatch interaction={interaction} />;
   }
   return (
     <article className={`interaction interaction--${interaction.kind}`}>

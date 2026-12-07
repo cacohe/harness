@@ -16,6 +16,7 @@ export class ApiClient {
   constructor(
     private readonly session: BrowserSession,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly onUnauthorized?: () => void,
   ) {}
 
   async request<T>(method: string, path: string, options: RequestInit = {}): Promise<T> {
@@ -54,7 +55,10 @@ export class ApiClient {
       headers,
       cache: "no-store",
     });
-    if (response.status === 401) clearBrowserSession();
+    if (response.status === 401) {
+      clearBrowserSession();
+      this.onUnauthorized?.();
+    }
     return response;
   }
 

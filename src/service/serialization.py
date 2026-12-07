@@ -77,6 +77,9 @@ def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:
         and current.approval.approved is None
         else None
     )
+    visible_calls = calls[:limit]
+    if pending is not None and current is not None and current not in visible_calls:
+        visible_calls = (*visible_calls[:-1], current)
     failure = state.failure
     return {
         "run_id": state.run_id.value,
@@ -87,7 +90,7 @@ def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:
         "journal_version": state.journal_version,
         "journal_sequence": state.journal_sequence,
         "pending_tool_call_id": pending,
-        "tool_calls": [_tool_view(call) for call in calls[:limit]],
+        "tool_calls": [_tool_view(call) for call in visible_calls],
         "final_text": state.final_text,
         "final_artifacts": [artifact_view(ref) for ref in state.final_artifacts[:limit]],
         "truncated": max(len(calls), len(state.final_artifacts)) > limit,

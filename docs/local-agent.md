@@ -114,35 +114,32 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
 长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
 
-## 桌面预览版（源码启动）
+## 桌面预览版
 
-桌面模式在 Electron 窗口中打开会话工作台，支持新建和恢复会话、发送消息、查看运行状态、
-审批工具调用和取消运行。开发版从源码检出启动。需要 Python 3.11+、uv、Node.js 24
-和可运行 Electron 的图形桌面。
+首次从源码安装需要 Python 3.11+（含 Tk）、uv、Node.js 24 和可运行 Electron 的图形桌面。在仓库根目录运行一次：
 
 ```sh
 uv sync --locked
 npm --prefix desktop ci
 npm --prefix desktop exec -- install-electron
-uv run --locked harness --config harness.toml desktop
 ```
 
-沿用上文的模型配置及服务进程凭据。Linux 或 macOS 上可用
-`cp harness.example.toml harness.toml` 创建配置。桌面命令自己启动服务，关闭窗口即关闭
-服务，会话数据按配置保留。若同一配置已有 `harness serve` 进程，请先停止它。桌面模式使用
-进程内认证，Windows 凭据管理器仅用于原有的独立服务和 CLI 模式。
+之后在 Windows 双击 `desktop/Harness.cmd`，也可以为它创建桌面快捷方式。macOS 或 Linux 使用 `desktop/Harness.command`。从终端启动的等效命令是 `uv run --locked harness desktop`。
 
-桌面运行期间，现有 CLI 管理命令无法连接桌面服务，因为它们读取 Windows 凭据管理器中的
-令牌，而桌面服务使用独立的内存令牌。需要导出产物、查看审计或撤销权限时，先关闭桌面窗口，
-再在 Windows 上使用同一个配置文件运行以下命令，并在第二个终端执行管理命令。
+### 配置模型和项目
 
-```powershell
-uv run --locked harness --config harness.toml serve
-```
+1. 打开 **Model and project settings**。首次启动缺少默认 OpenAI 模型的凭据时，应用会直接打开设置。填写 LiteLLM 模型名称、供应商 API Key，以及兼容服务需要的 API base URL。自定义地址支持 HTTPS 和本机 HTTP；对无需认证的本机兼容服务，可以填写占位 Key `local`。
+2. 点击 **Test connection**，向所选模型发送一条简短消息。这会使用供应商额度。验证成功后，点击 **Add folder…**，选择项目并核对授权路径。可以添加多个目录，也可以留空，只使用对话。
+3. 点击 **Save** 启动工作台。窗口顶部显示实际生效的模型和授权目录。工作台内再次打开设置会重新启动本地服务，请先处理运行中的任务并保存需要保留的草稿。
 
-切回桌面时先停止独立服务，再运行 `harness desktop`。两种模式使用相同配置中的持久化数据。
-关闭窗口会结束当前后端进程，请先处理正在执行的任务。
+桌面启动会读取仓库根目录已有的 `harness.toml`。首次启动时若没有这个文件，会在 `.harness-local/` 下使用默认数据路径，工作区列表初始为空。可用 `harness --config PATH desktop` 显式指定基础配置。
 
-桌面会话有效期为 12 小时。过期或退出登录后，需要关闭窗口并重新启动桌面以获得新会话。
-当前交付为源码启动的预览版；安装包、应用图标启动和窗口内重新授权属于后续工作。
-目前已完成 Linux 实际窗口启动和关闭验证，Windows 与 macOS 的真实桌面验证仍待完成。
+桌面设置按 profile 保存到配置指定的控制数据库，优先于 TOML 中的模型和工作区。供应商密钥保存到操作系统凭据库（Windows Credential Manager、macOS Keychain 或 Linux Secret Service）。普通模型未保存 Key 时，LiteLLM 仍可使用供应商环境变量；自定义服务地址需要显式输入 Key。更换供应商或地址后须重新填写该服务的 Key。独立的 `harness serve` 继续使用它自己的配置和服务进程环境。
+
+### 使用和恢复
+
+创建会话并输入任务。切换会话时，工作台会分别保留各会话的未发送草稿。关闭或重新授权窗口会清空内存草稿。已提交的对话历史保存在本地，面板折叠偏好会跨重启保存。
+
+对话中会显示运行状态、工具调用及结果。遇到审批时，核对工具名称、工作区和目标，再选择 **Approve** 或 **Deny**。即使折叠 **Run context** 也可以处理审批。模型请求失败时，根据对话中的提示检查设置、测试连接或恢复网络。
+
+桌面会话有效期为 12 小时。退出或到期后，点击 **Reconnect** 并在原生对话框中确认即可重新授权。关闭桌面窗口会结束本地服务。需要使用独立 CLI 管理命令（例如导出产物或撤销权限）时，先关闭桌面版，然后在 Windows 上使用相同的数据路径启动 `harness serve`。

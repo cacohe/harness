@@ -44,6 +44,7 @@ describe("RunController", () => {
 
     expect(result.run?.status).toBe("completed");
     expect(result.reconciled).toBe(true);
+    expect(result.accepted).toBe(false);
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
     const body = JSON.parse(bodies[0]) as { message: string; submission_id: string };
     expect(body.message).toBe("hello");

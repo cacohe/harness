@@ -4,7 +4,7 @@ import os
 import stat
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.core.ids import ProfileId
@@ -71,6 +71,8 @@ class LocalServiceConfig:
     max_list_items: int = 128
     event_poll_seconds: float = 0.25
     workspaces: tuple[WorkspaceConfig, ...] = ()
+    api_key: str | None = field(default=None, repr=False)
+    api_base: str | None = None
 
     def __post_init__(self) -> None:
         if self.host != "127.0.0.1":
@@ -107,13 +109,21 @@ class LocalServiceConfig:
             raise ValueError("Duplicate workspace")
 
 
+def default_desktop_config(directory: Path) -> LocalServiceConfig:
+    paths = {
+        name: _data_path(directory, default, directory=name == "artifact_root")
+        for name, default in _PATH_DEFAULTS.items()
+    }
+    return LocalServiceConfig(ServicePaths(**paths), model="openai/gpt-4o-mini")
+
+
 def load_service_config(path: Path) -> LocalServiceConfig:
     """Read a TOML configuration without creating directories or files."""
     with path.open("rb") as source:
         data = tomllib.load(source)
     paths = data.pop("paths", {})
     raw_workspaces = data.pop("workspaces", [])
-    if data.keys() - LocalServiceConfig.__dataclass_fields__.keys():
+    if data.keys() - (LocalServiceConfig.__dataclass_fields__.keys() - {"api_key", "api_base"}):
         raise ValueError("Unknown service configuration key")
     if "model" not in data:
         raise ValueError("Service model is required")

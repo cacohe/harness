@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import replace
 
 from src.application.agent import Agent, AgentSession
 from src.application.runtime import RuntimeBusyError
@@ -15,7 +14,8 @@ from src.core.execution.state import RunState, RunStatus
 from src.core.ids import Clock, IdGenerator, ProfileId, RunId, SessionId, SubmissionId
 from src.core.persistence.journal import JournalError, RunJournal
 from src.core.tools.policy import PolicyEffect
-from src.service.control_store import SessionRecord, SQLiteControlStore
+from src.service.config import WorkspaceConfig
+from src.service.control_store import ControlStoreError, SessionRecord, SQLiteControlStore
 from src.service.permissions import (
     PermissionAudit,
     PermissionLifetime,
@@ -40,7 +40,11 @@ class LocalAgentService:
         repository: ArtifactRepository,
         ownership: ArtifactOwnershipStore,
         permissions: PersistentPermissionPolicy,
+        model: str,
+        workspaces: tuple[WorkspaceConfig, ...],
     ) -> None:
+        self.model = model
+        self.workspaces = workspaces
         self._agent = agent
         self.store = store
         self._journal = journal
@@ -106,9 +110,28 @@ class LocalAgentService:
     async def list_sessions(
         self, *, limit: int, before: str | None = None, archived: bool = False
     ) -> tuple[SessionRecord, ...]:
-        return await self.store.list_sessions(
+        records = await self.store.list_sessions(
             limit=limit, before=before, profile_id=self._agent.profile_id.value, archived=archived
         )
+        result = []
+        for record in records:
+            if not record.title:
+                state = (await self._journal.load_head(SessionId(record.session_id))).state
+                if state is not None and state.profile_id == self._agent.profile_id:
+                    entry = await self._journal.find_run_input(
+                        state.session_id, state.run_id, state.submission_id
+                    )
+                    if entry is not None:
+                        record = await self._record_title(record, entry.content, record.updated_at)
+            result.append(record)
+        return tuple(result)
+
+    async def _record_title(self, record: SessionRecord, message: str, at: str) -> SessionRecord:
+        try:
+            return await self.store.record_submission(record, message, at)
+        except ControlStoreError:
+            # Titles are derived metadata. A later listing can recover from the durable input.
+            return record
 
     async def read_timeline(
         self, session_id: str, *, before_sequence: int | None, limit: int
@@ -136,15 +159,16 @@ class LocalAgentService:
     async def list_tasks(
         self, *, limit: int, before: str | None = None
     ) -> tuple[tuple[RunState, ...], str | None]:
-        sessions = await self.list_sessions(limit=limit, before=before)
+        profile_id = self._agent.profile_id.value
+        sessions = await self.store.list_sessions(limit=limit, before=before, profile_id=profile_id)
         current: list[RunState] = []
         for session in sessions:
             head = await self._journal.load_head(SessionId(session.session_id))
             if head.state is not None and head.state.profile_id.value == session.profile_id:
                 current.append(head.state)
         cursor = None
-        if len(sessions) == limit and await self.list_sessions(
-            limit=1, before=sessions[-1].session_id
+        if len(sessions) == limit and await self.store.list_sessions(
+            limit=1, before=sessions[-1].session_id, profile_id=profile_id
         ):
             cursor = sessions[-1].session_id
         return tuple(current), cursor
@@ -160,9 +184,7 @@ class LocalAgentService:
         record = await self._owned(session_id)
         async with self._handle(record) as handle:
             state = await handle.submit(message, SubmissionId(submission_id), on_accept=on_accept)
-            await self.store.upsert_session(
-                replace(record, updated_at=max(record.updated_at, self._now()))
-            )
+            await self._record_title(record, message, self._now())
         return state
 
     async def start_submission(self, session_id: str, message: str, submission_id: str) -> RunState:

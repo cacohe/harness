@@ -1,4 +1,6 @@
-const { app, BrowserWindow, Menu, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require("electron");
+const { join } = require("node:path");
+const { panelPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
 
 function readLaunchUrl() {
@@ -28,22 +30,17 @@ async function openWindow() {
     respond({ cancel: new URL(url).origin !== launchUrl.origin });
   });
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: "File", submenu: [{ role: "close" }] },
-    { role: "editMenu" },
-    { label: "View", submenu: [{ role: "zoomIn" }, { role: "zoomOut" }, { role: "resetZoom" }] },
-  ]));
-
   const window = new BrowserWindow({
     title: "Harness",
     width: 1260,
     height: 840,
-    minWidth: 800,
+    minWidth: 360,
     minHeight: 560,
     backgroundColor: "#101317",
     show: false,
     webPreferences: {
       session: browserSession,
+      preload: join(__dirname, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -53,6 +50,62 @@ async function openWindow() {
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
   window.webContents.on("will-redirect", (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const panels = panelPreferences(join(app.getPath("userData"), "panels.json"));
+  function fromWorkbench(event) {
+    const frame = event.senderFrame;
+    return event.sender === window.webContents && frame && frame === window.webContents.mainFrame
+      && new URL(frame.url).origin === launchUrl.origin;
+  }
+  ipcMain.on("harness:read-panel", (event, panel) => {
+    event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && panels.get(panel);
+  });
+  ipcMain.on("harness:write-panel", (event, panel, value) => {
+    if (!fromWorkbench(event) || typeof panel !== "string") return;
+    try {
+      panels.set(panel, value);
+    } catch {
+      console.error("Harness could not save the panel layout.");
+    }
+  });
+
+  let confirming = false;
+  async function confirmAction(settings) {
+    if (confirming) return;
+    confirming = true;
+    try {
+      const action = settings ? "Open settings" : "Reconnect";
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: settings ? "Open Harness settings?" : "Reconnect to Harness?",
+        detail: settings
+          ? "This closes the workbench and stops the local service. Finish active runs and copy unsent drafts before continuing."
+          : "This replaces the window's session. Copy unsent drafts before continuing. Active runs continue.",
+        buttons: ["Cancel", action],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (response === 1) app.exit(settings ? 42 : 43);
+    } finally {
+      confirming = false;
+    }
+  }
+  ipcMain.on("harness:settings", (event) => {
+    if (fromWorkbench(event)) void confirmAction(true);
+  });
+  ipcMain.on("harness:reconnect", (event) => {
+    if (fromWorkbench(event)) void confirmAction(false);
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    { label: "File", submenu: [
+      { label: "Settings…", click: () => void confirmAction(true) },
+      { label: "Reconnect…", click: () => void confirmAction(false) },
+      { type: "separator" },
+      { role: "close" },
+    ] },
+    { role: "editMenu" },
+    { label: "View", submenu: [{ role: "zoomIn" }, { role: "zoomOut" }, { role: "resetZoom" }] },
+  ]));
   await window.loadURL(launchUrl.href);
   window.show();
 }

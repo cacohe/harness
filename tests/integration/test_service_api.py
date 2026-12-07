@@ -65,13 +65,16 @@ def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
         )
         try:
             session = await service.create_session()
-            state = await service.start_submission(session.session_id, "test", "submission")
+            prompt = "  审查\n" + "代码" * 50
+            title = " ".join(prompt.split())[:63] + "…"
+            state = await service.start_submission(session.session_id, prompt, "submission")
             await asyncio.wait_for(started.wait(), 5)
             assert not state.status.terminal
+            assert (await service.list_sessions(limit=1))[0].title == title
             with pytest.raises(JournalError):
                 await service.set_session_archived(session.session_id, archived=True)
             waiter = asyncio.create_task(
-                service.start_submission(session.session_id, "test", "submission")
+                service.start_submission(session.session_id, prompt, "submission")
             )
             await asyncio.sleep(0)
             waiter.cancel()
@@ -84,6 +87,8 @@ def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
             assert final is not None
             assert final.run_id == state.run_id
             assert final.final_text == "finished after the requester left"
+            await service.submit(session.session_id, "Next task", "second")
+            assert (await service.list_sessions(limit=1))[0].title == title
         finally:
             finish.set()
             await service.close()
@@ -121,8 +126,13 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
                 assert (await client.get("/v1/health")).json() == {"status": "ok"}
+                assert (await client.get("/v1/context")).status_code == 401
                 assert (await client.get("/v1/sessions")).status_code == 401
                 client.headers["Authorization"] = f"Bearer {token}"
+                assert (await client.get("/v1/context")).json() == {
+                    "model": "test/model",
+                    "workspaces": [],
+                }
                 response = await client.get(
                     "/v1/sessions", headers={"Origin": "https://remote.test"}
                 )
@@ -439,14 +449,7 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
             max_list_items=128,
             event_poll_seconds=0.01,
         )
-        grant = browser_sessions.issue_bootstrap()
-        browser_token, _ = browser_sessions.exchange(
-            grant, origin="http://127.0.0.1:8765", port=8765
-        )
-        headers = {
-            "Authorization": f"Bearer {browser_token}",
-            "Origin": "http://127.0.0.1:8765",
-        }
+        headers = {"Authorization": f"Bearer {keyring_token}"}
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test", headers=headers
@@ -460,6 +463,12 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
                 await asyncio.wait_for(started.wait(), 1)
                 run_id = submitted.json()["run_id"]
                 params = {"session_id": session, "submission_id": "browser-expiry"}
+                # Start the short browser-token lifetime after the run setup is complete.
+                origin = "http://127.0.0.1:8765"
+                token, _ = browser_sessions.exchange(
+                    browser_sessions.issue_bootstrap(), origin=origin, port=8765
+                )
+                client.headers.update({"Authorization": f"Bearer {token}", "Origin": origin})
                 before = asyncio.get_running_loop().time()
                 async with asyncio.timeout(2):
                     response = await client.get(f"/v1/runs/{run_id}/events", params=params)

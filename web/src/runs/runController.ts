@@ -23,11 +23,11 @@ export class RunController {
     return this.run;
   }
 
-  async submit(message: string): Promise<MutationResult> {
+  async submit(message: string): Promise<MutationResult & { accepted: boolean }> {
     const submissionId = crypto.randomUUID();
-    let reconciled = false;
+    let posted: RunView | null = null;
     try {
-      await this.client.requestDecoded(
+      posted = await this.client.requestDecoded(
         "POST",
         `/v1/sessions/${encodeURIComponent(this.sessionId)}/messages`,
         decodeRunView,
@@ -37,9 +37,17 @@ export class RunController {
         },
       );
     } catch {
-      reconciled = true;
+      // A lost response can still mean the service accepted this submission.
     }
-    return { run: await this.refresh(), reconciled };
+    const matches = (candidate: RunView | null) =>
+      candidate?.session_id === this.sessionId && candidate.submission_id === submissionId;
+    try {
+      const current = await this.refresh();
+      return { run: current, reconciled: !posted, accepted: matches(posted) || matches(current) };
+    } catch (error) {
+      if (!matches(posted)) throw error;
+      return { run: posted, reconciled: false, accepted: true };
+    }
   }
 
   async cancel(): Promise<MutationResult> {

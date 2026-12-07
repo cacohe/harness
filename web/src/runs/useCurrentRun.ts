@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import { followRun } from "../api/sse";
@@ -9,7 +9,7 @@ export type CurrentRunController = {
   run: RunView | null;
   busy: boolean;
   notice: string | null;
-  submit: (message: string) => Promise<void>;
+  submit: (message: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   decide: (approved: boolean) => Promise<void>;
 };
@@ -36,7 +36,7 @@ export function useCurrentRun(
     };
   }, []);
 
-  async function follow(current: RunView) {
+  function follow(current: RunView) {
     if (
       !mountedRef.current ||
       current.terminal ||
@@ -45,31 +45,34 @@ export function useCurrentRun(
     followerRef.current?.abort();
     const controller = new AbortController();
     followerRef.current = controller;
-    try {
-      const settled = await followRun(
-        client,
-        {
-          sessionId,
-          runId: current.run_id,
-          submissionId: current.submission_id,
-        },
-        null,
-        controller.signal,
-      );
+    void followRun(
+      client,
+      { sessionId, runId: current.run_id, submissionId: current.submission_id },
+      null,
+      controller.signal,
+    ).then(async (settled) => {
       if (!mountedRef.current || controller.signal.aborted) return;
       setOverride(settled);
       await refreshTimeline();
-    } catch {
+    }).catch(() => {
       if (!controller.signal.aborted && mountedRef.current) {
-        setNotice("Live updates paused; refresh the run to reconcile.");
+        setNotice("Live updates paused. Reopen this session to reconnect.");
       }
-    } finally {
+    }).finally(() => {
       if (followerRef.current === controller) followerRef.current = null;
-    }
+    });
   }
+
+  const followRestored = useEffectEvent(() => {
+    if (authoritativeRun && override === undefined) void follow(authoritativeRun);
+  });
+  useEffect(() => {
+    followRestored();
+  }, [authoritativeRun?.run_id, authoritativeRun?.status]);
 
   async function accept(result: RunView | null) {
     if (!mountedRef.current) return;
+    followerRef.current?.abort();
     setOverride(result);
     await refreshTimeline();
     if (!mountedRef.current) return;
@@ -82,9 +85,15 @@ export function useCurrentRun(
     try {
       const result = await new RunController(client, sessionId, run).submit(message);
       await accept(result.run);
-      if (result.reconciled && mountedRef.current) {
-        setNotice("The submission outcome was reconciled with the service.");
+      if (mountedRef.current && !result.accepted) {
+        setNotice("Send could not be confirmed. Check the conversation before sending again.");
       }
+      return result.accepted;
+    } catch {
+      if (mountedRef.current) {
+        setNotice("Send could not be confirmed. Check the conversation before sending again.");
+      }
+      return false;
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -99,6 +108,8 @@ export function useCurrentRun(
       if (result.reconciled && mountedRef.current) {
         setNotice("Cancellation was reconciled with the current run state.");
       }
+    } catch {
+      if (mountedRef.current) setNotice("Cancellation could not be confirmed. Reopen this session to check the run.");
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -117,6 +128,8 @@ export function useCurrentRun(
       if (result.reconciled && mountedRef.current) {
         setNotice("The approval outcome was reconciled with the service.");
       }
+    } catch {
+      if (mountedRef.current) setNotice("Your decision could not be confirmed. Reopen this session to check the approval.");
     } finally {
       if (mountedRef.current) setBusy(false);
     }

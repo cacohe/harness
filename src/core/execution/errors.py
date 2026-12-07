@@ -7,6 +7,11 @@ MAX_FAILURE_DETAIL_BYTES = 65_536
 class RunErrorCode(StrEnum):
     CONTEXT_BUDGET_EXCEEDED = "context_budget_exceeded"
     MODEL_FAILED = "model_failed"
+    MODEL_CREDENTIAL_MISSING = "model_credential_missing"
+    MODEL_CONNECTION_FAILED = "model_connection_failed"
+    MODEL_TIMED_OUT = "model_timed_out"
+    MODEL_AUTHENTICATION_FAILED = "model_authentication_failed"
+    MODEL_NOT_FOUND = "model_not_found"
     TOOL_FAILED = "tool_failed"
     TOOL_TIMED_OUT = "tool_timed_out"
     ARTIFACT_FAILED = "artifact_failed"
@@ -19,6 +24,11 @@ class RunErrorCode(StrEnum):
 _PUBLIC_MESSAGES = {
     RunErrorCode.CONTEXT_BUDGET_EXCEEDED: "The required context exceeds the input budget.",
     RunErrorCode.MODEL_FAILED: "Model request failed.",
+    RunErrorCode.MODEL_CREDENTIAL_MISSING: "The model provider requires a credential.",
+    RunErrorCode.MODEL_CONNECTION_FAILED: "Could not connect to the model provider.",
+    RunErrorCode.MODEL_TIMED_OUT: "The model provider timed out.",
+    RunErrorCode.MODEL_AUTHENTICATION_FAILED: "The model provider rejected the credential.",
+    RunErrorCode.MODEL_NOT_FOUND: "The provider could not find the configured model or endpoint.",
     RunErrorCode.TOOL_FAILED: "Tool call failed.",
     RunErrorCode.TOOL_TIMED_OUT: "Tool call timed out.",
     RunErrorCode.ARTIFACT_FAILED: "Artifact operation failed.",

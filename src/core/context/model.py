@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from src.core.execution.commands import _check_child_id
+from src.core.execution.errors import RunErrorCode
 from src.core.json_values import MAX_TOOL_ARGUMENT_BYTES, validate_bounded_text, validate_json_text
 from src.core.tools.contracts import ToolSpec
 
@@ -13,6 +14,11 @@ _MAX_MESSAGES = 1_024
 _MAX_TOOLS = 128
 _MAX_CALLS_PER_TURN = 64
 _MAX_TOKEN_COUNT = (1 << 63) - 1
+
+
+class ModelProviderError(RuntimeError):
+    code = RunErrorCode.MODEL_FAILED
+    retryable = False
 
 
 class ModelRole(StrEnum):

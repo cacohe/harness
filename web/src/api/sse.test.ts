@@ -1,4 +1,5 @@
-import { parseSseStream } from "./sse";
+import { ApiClient } from "./client";
+import { followRun, parseSseStream } from "./sse";
 
 function stream(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -55,4 +56,20 @@ describe("parseSseStream", () => {
       "too large",
     );
   });
+});
+
+it("returns a pending approval on the first settled stream", async () => {
+  const pending = {
+    run_id: "run", session_id: "session", submission_id: "submission",
+    status: "waiting_approval", terminal: false, journal_version: 1, journal_sequence: 1,
+    pending_tool_call_id: "call", tool_calls: [], final_text: null, final_artifacts: [],
+    truncated: false, failure: null,
+  };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(stream()))
+    .mockResolvedValueOnce(new Response(JSON.stringify(pending)));
+  const client = new ApiClient({ token: "token", expiresAt: "2099-01-01T00:00:00Z" }, fetcher);
+  const identity = { runId: "run", sessionId: "session", submissionId: "submission" };
+  expect(await followRun(client, identity, null, new AbortController().signal)).toEqual(pending);
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

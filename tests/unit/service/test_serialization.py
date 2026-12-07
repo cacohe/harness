@@ -64,3 +64,36 @@ def test_run_view_omits_untrusted_failure_detail():
     )
     view = run_view(state)
     assert view["failure"] == {"code": "model_failed", "message": "Model request failed."}
+
+
+def test_truncated_tool_batch_preserves_pending_approval():
+    from src.core.execution.commands import ToolCallRequest
+    from src.core.execution.state import ApprovalState, ModelCallState, StepState, ToolCallState
+    from src.service.serialization import run_view
+
+    request = ToolCallRequest(
+        "first",
+        "apply_patch",
+        '{"path":"notes.txt"}',
+        requires_approval=True,
+        approval_scope="workspace",
+        workspace_id="project",
+    )
+    previous = ToolCallState(request, True, ApprovalState(approved=False))
+    pending = ToolCallState(replace(request, tool_call_id="pending"), True, ApprovalState())
+    state = replace(
+        created_run(),
+        status=RunStatus.WAITING_APPROVAL,
+        version=9,
+        used_step_ids=frozenset({"step"}),
+        used_tool_call_ids=frozenset({"first", "pending"}),
+        current_step=StepState(
+            "step",
+            ModelCallState("model", "", (request, pending.request)),
+            tool_calls=(previous, pending),
+            next_tool_index=1,
+        ),
+    )
+    view = run_view(state, limit=1)
+    assert view["truncated"]
+    assert [call["tool_call_id"] for call in view["tool_calls"]] == [view["pending_tool_call_id"]]
