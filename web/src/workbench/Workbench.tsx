@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { ModelSettings } from "../app/ModelSettings";
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
 import { useTimeline } from "../sessions/useTimeline";
@@ -16,9 +17,10 @@ export type WorkbenchProps = {
   client: ApiClient;
   sessions: SessionController;
   selectedSessionId: string;
+  desktop?: boolean;
 };
 
-export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, desktop }: WorkbenchProps) {
   const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
   function setMessage(message: string) {
     setDrafts((current) => {
@@ -40,6 +42,7 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
 
   return (
     <SelectedSessionWorkbench
+      desktop={desktop}
       key={selectedSessionId}
       message={drafts.get(selectedSessionId)?.message ?? ""}
       draftRevision={drafts.get(selectedSessionId)?.revision ?? 0}
@@ -52,7 +55,7 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -88,6 +91,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, message
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
       <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
+        settings={desktop && <ModelSettings client={client} />}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);

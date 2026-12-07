@@ -94,7 +94,7 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
 
 
 async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bool:
-    async with local_server(config, MemoryTokenStore()) as (server, authenticator):
+    async with local_server(config, MemoryTokenStore(), desktop=True) as (server, authenticator):
 
         async def open_window() -> None:
             try:

@@ -12,6 +12,9 @@ class RunErrorCode(StrEnum):
     MODEL_TIMED_OUT = "model_timed_out"
     MODEL_AUTHENTICATION_FAILED = "model_authentication_failed"
     MODEL_NOT_FOUND = "model_not_found"
+    MODEL_CONFIG_MISSING = "model_config_missing"
+    MODEL_AUTH_FAILED = "model_auth_failed"
+    MODEL_UNREACHABLE = "model_unreachable"
     TOOL_FAILED = "tool_failed"
     TOOL_TIMED_OUT = "tool_timed_out"
     ARTIFACT_FAILED = "artifact_failed"
@@ -29,6 +32,9 @@ _PUBLIC_MESSAGES = {
     RunErrorCode.MODEL_TIMED_OUT: "The model provider timed out.",
     RunErrorCode.MODEL_AUTHENTICATION_FAILED: "The model provider rejected the credential.",
     RunErrorCode.MODEL_NOT_FOUND: "The provider could not find the configured model or endpoint.",
+    RunErrorCode.MODEL_CONFIG_MISSING: "Open Model settings and enter a provider API key.",
+    RunErrorCode.MODEL_AUTH_FAILED: "The provider rejected authentication. Check the API key and model access.",
+    RunErrorCode.MODEL_UNREACHABLE: "Could not reach the model provider. Check the base URL and network.",
     RunErrorCode.TOOL_FAILED: "Tool call failed.",
     RunErrorCode.TOOL_TIMED_OUT: "Tool call timed out.",
     RunErrorCode.ARTIFACT_FAILED: "Artifact operation failed.",
@@ -64,3 +70,9 @@ class InvalidTransition(ValueError):
     def __init__(self, code: RunErrorCode = RunErrorCode.INVARIANT_VIOLATION) -> None:
         self.failure = RunFailure(code)
         super().__init__(self.failure.message)
+
+
+class ModelAccessError(RuntimeError):
+    def __init__(self, code: RunErrorCode):
+        self.code = code
+        super().__init__(_PUBLIC_MESSAGES[code])

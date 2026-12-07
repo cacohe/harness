@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
-
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
@@ -14,9 +13,10 @@ type ConversationProps = {
   setMessage: (message: string) => void;
   clearMessage: (revision: number) => void;
   onAccepted: () => void;
+  settings?: ReactNode;
 };
 
-export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted }: ConversationProps) {
+export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted, settings }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const latestSequence = timeline.interactions.at(-1)?.sequence_through;
@@ -65,6 +65,7 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
           <RunFeedback currentRun={currentRun} />
         </div>
       </div>
+      {settings && <div className="conversation__settings">{settings}</div>}
       <form className="composer" onSubmit={(event) => {
         event.preventDefault();
         const submitted = message.trim();

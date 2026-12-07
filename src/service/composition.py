@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 from src.adapters.artifacts.externalizer import ArtifactPolicy, PolicyArtifactExternalizer
@@ -30,6 +31,7 @@ from src.core.tools.contracts import ToolGateway
 from src.service.config import LocalServiceConfig
 from src.service.control_store import SQLiteControlStore
 from src.service.facade import LocalAgentService
+from src.service.model_settings import DesktopModelGateway, DesktopModelSettings
 from src.service.permissions import PersistentPermissionPolicy
 
 
@@ -75,7 +77,10 @@ class ServiceDependencies:
 
 
 async def create_local_service(
-    config: LocalServiceConfig, dependencies: ServiceDependencies = ServiceDependencies()
+    config: LocalServiceConfig,
+    dependencies: ServiceDependencies = ServiceDependencies(),
+    *,
+    model_settings: DesktopModelSettings | None = None,
 ) -> LocalAgentService:
     paths = config.paths
     for directory in (
@@ -110,12 +115,14 @@ async def create_local_service(
                 frozenset({"application/json", "text/plain", "application/octet-stream"}),
             ),
         )
-        protected_paths = (
+        protected_paths: tuple[Path, ...] = (
             paths.run_db,
             paths.tool_db,
             paths.control_db,
             paths.artifact_root,
         )
+        if model_settings:
+            protected_paths += (model_settings.path.parent,)
         workspace_paths = tuple(
             WorkspacePaths(workspace, protected=protected_paths) for workspace in config.workspaces
         )
@@ -139,11 +146,16 @@ async def create_local_service(
         counter = dependencies.token_counter or ConservativeTokenCounter()
         ids = dependencies.ids or UuidIds()
         clock = dependencies.clock or SystemClock()
-        model = dependencies.model or LiteLLMModelGateway(
-            config.model,
-            max_output_tokens=app_config.context_budget.reserved_output_tokens,
-            api_key=config.api_key,
-            api_base=config.api_base,
+        output_limit = app_config.context_budget.reserved_output_tokens
+        model = dependencies.model or (
+            DesktopModelGateway(model_settings, output_limit)
+            if model_settings
+            else LiteLLMModelGateway(
+                config.model,
+                max_output_tokens=output_limit,
+                api_key=config.api_key,
+                api_base=config.api_base,
+            )
         )
 
         def request_factory(state: RunState, message: str) -> ContextRequest:
@@ -189,4 +201,5 @@ async def create_local_service(
         policy,
         config.model,
         config.workspaces,
+        model_settings,
     )

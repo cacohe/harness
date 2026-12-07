@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import litellm
 
 from src.core.context.model import (
@@ -18,7 +19,7 @@ from src.core.context.model import (
     ModelToolCall,
     ModelUsage,
 )
-from src.core.execution.errors import RunErrorCode
+from src.core.execution.errors import ModelAccessError, RunErrorCode
 from src.core.tools.contracts import ToolSpec
 
 Completion = Callable[..., Awaitable[object]]
@@ -184,6 +185,8 @@ class LiteLLMModelGateway:
                 raise ModelCredentialMissingError("Enter a provider credential") from None
             if isinstance(error, litellm.AuthenticationError):
                 raise ModelAuthenticationError("The provider rejected the credential") from None
+            if "OpenAIException - Connection error." in str(error):
+                raise ModelConnectionError("Could not reach the model provider") from None
             raise ModelTransportError("Model request failed") from None
         except litellm.NotFoundError:
             raise ModelNotFoundError("Model or endpoint was not found") from None
@@ -193,7 +196,15 @@ class LiteLLMModelGateway:
             raise ModelConnectionError("Could not reach the model provider") from None
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ModelProtocolError("Model response was invalid") from None
-        except Exception:
+        except Exception as error:
+            # LiteLLM wraps some SDK connection failures in InternalServerError.
+            cause: BaseException | None = error
+            seen: set[int] = set()
+            while cause is not None and id(cause) not in seen:
+                if isinstance(cause, (httpx.TransportError, ConnectionError, TimeoutError)):
+                    raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
+                seen.add(id(cause))
+                cause = cause.__cause__ or cause.__context__
             raise ModelTransportError("Model request failed") from None
 
     def _parse(self, response: object) -> ModelResponse:

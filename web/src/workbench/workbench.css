@@ -116,3 +116,6 @@
   .conversation__scroll { padding: 1rem; }
   .composer { position: static; }
 }
+
+.conversation:has(.conversation__settings) { grid-template-rows: minmax(0, 1fr) auto auto; }
+.conversation__settings { padding: .4rem 1rem 0; }

@@ -1,6 +1,8 @@
 # 单机 Harness 服务和 CLI
 
-需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
+桌面用户可直接按下文的[桌面预览版](#桌面预览版)启动，在窗口内设置模型凭据。
+
+独立服务和 CLI 需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
 `openai/gpt-4o-mini`；先确认自己的账户可访问该模型，并在启动服务的同一个终端设置
 `OPENAI_API_KEY`。使用其他 LiteLLM 模型时，修改 `harness.toml` 中的 `model`，
 并提供相应供应商所需的凭据。
@@ -124,7 +126,7 @@ npm --prefix desktop ci
 npm --prefix desktop exec -- install-electron
 ```
 
-之后在 Windows 双击 `desktop/Harness.cmd`，也可以为它创建桌面快捷方式。macOS 或 Linux 使用 `desktop/Harness.command`。从终端启动的等效命令是 `uv run --locked harness desktop`。
+之后在 Windows 双击 `desktop/Harness.cmd`，也可以为它创建桌面快捷方式。macOS 或 Linux 使用 `desktop/Harness.command`。从终端启动的等效命令是 `uv run --locked harness desktop`。桌面命令会启动本地服务，关闭窗口即关闭服务。
 
 ### 配置模型和项目
 
@@ -134,7 +136,7 @@ npm --prefix desktop exec -- install-electron
 
 桌面启动会读取仓库根目录已有的 `harness.toml`。首次启动时若没有这个文件，会在 `.harness-local/` 下使用默认数据路径，工作区列表初始为空。可用 `harness --config PATH desktop` 显式指定基础配置。
 
-桌面设置按 profile 保存到配置指定的控制数据库，优先于 TOML 中的模型和工作区。供应商密钥保存到操作系统凭据库（Windows Credential Manager、macOS Keychain 或 Linux Secret Service）。普通模型未保存 Key 时，LiteLLM 仍可使用供应商环境变量；自定义服务地址需要显式输入 Key。更换供应商或地址后须重新填写该服务的 Key。独立的 `harness serve` 继续使用它自己的配置和服务进程环境。
+原生设置按 profile 保存到控制数据库，优先于 TOML 中的模型和工作区。桌面工作台内的 **Model settings** 可以覆盖模型与供应商地址，并把密钥保存到系统凭据库。若两处都设置了模型，以工作台内的设置为准；项目目录始终以原生设置为准。独立的 `harness serve` 继续使用 TOML 和服务进程环境。
 
 ### 使用和恢复
 

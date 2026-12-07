@@ -46,7 +46,7 @@ from src.core.execution.commands import (
     ToolCallRequest,
 )
 from src.core.execution.content import externalize_final_text, externalize_tool_result
-from src.core.execution.errors import InvalidTransition, RunErrorCode, RunFailure
+from src.core.execution.errors import InvalidTransition, ModelAccessError, RunErrorCode, RunFailure
 from src.core.execution.events import DomainEvent
 from src.core.execution.projection import (
     LOAD_SKILL_TOOL_NAME,
@@ -252,7 +252,7 @@ class RunCoordinator:
                 except TimeoutError:
                     raise _ModelGatewayTimedOut from None
                 response = snapshot_model_response(raw_response)
-        except ModelProviderError as error:
+        except (ModelProviderError, ModelAccessError) as error:
             return self._outcome(await driver.fail(error.code))
         except _ModelGatewayTimedOut:
             return self._outcome(await driver.fail(RunErrorCode.MODEL_FAILED))
