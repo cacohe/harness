@@ -57,7 +57,7 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
         ) : null}
         <div className="conversation__timeline">
           {!timeline.loading && !timeline.error && !timeline.interactions.length && !currentRun.run ? (
-            <h2 className="conversation__empty">What would you like to work on?</h2>
+            <div className="conversation__empty"><span aria-hidden="true">&lt;/&gt;</span><h2>What would you like to work on?</h2><p>Ask Harness to explore your code, make changes, or help with a task.</p></div>
           ) : null}
           {timeline.interactions.map((interaction) => (
             <Interaction key={`${interaction.sequence_from}-${interaction.sequence_through}`} interaction={interaction} />
@@ -80,7 +80,13 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
         });
       }}>
         <label htmlFor="message">Message</label>
-        <textarea id="message" rows={3} placeholder="Continue this session…" value={message} onChange={(event) => setMessage(event.target.value)} />
+        <textarea id="message" rows={3} placeholder="Message Harness…" value={message} onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            if (canSend && message.trim()) event.currentTarget.form?.requestSubmit();
+          }} />
+        <p className="composer__hint">Enter to send · Shift+Enter for a new line</p>
         <button type="submit" disabled={!canSend || !message.trim()}>Send</button>
         {currentRun.notice ? <p role="status">{currentRun.notice}</p> : null}
       </form>

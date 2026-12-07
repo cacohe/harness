@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session } = require("electron");
 const { join } = require("node:path");
 const { panelPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
@@ -36,7 +36,7 @@ async function openWindow() {
     height: 840,
     minWidth: 360,
     minHeight: 560,
-    backgroundColor: "#101317",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb",
     show: false,
     webPreferences: {
       session: browserSession,
@@ -79,7 +79,7 @@ async function openWindow() {
         message: settings ? "Open Harness settings?" : "Reconnect to Harness?",
         detail: settings
           ? "This closes the workbench and stops the local service. Finish active runs and copy unsent drafts before continuing."
-          : "This replaces the window's session. Copy unsent drafts before continuing. Active runs continue.",
+          : "This revokes local window and tab sessions, then authorizes a new window. Provider API keys are kept. Copy unsent drafts before continuing; active runs continue.",
         buttons: ["Cancel", action],
         defaultId: 0,
         cancelId: 0,
