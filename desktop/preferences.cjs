@@ -27,4 +27,35 @@ function panelPreferences(filename) {
   };
 }
 
-module.exports = { panelPreferences };
+function appearancePreferences(filename) {
+  let saved;
+  try {
+    saved = JSON.parse(readFileSync(filename, "utf8"));
+  } catch {
+    // Use system appearance when no preference has been saved.
+  }
+  const modes = ["system", "light", "dark"];
+  const accents = ["blue", "violet", "green", "orange"];
+  let values = {
+    mode: modes.includes(saved?.mode) ? saved.mode : "system",
+    accent: accents.includes(saved?.accent) ? saved.accent : "blue",
+  };
+  return {
+    get() { return { ...values }; },
+    set(mode, accent) {
+      if (!modes.includes(mode) || !accents.includes(accent)) return false;
+      const next = { mode, accent };
+      const temporary = filename + "." + randomUUID();
+      try {
+        writeFileSync(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+        renameSync(temporary, filename);
+        values = next;
+        return true;
+      } finally {
+        rmSync(temporary, { force: true });
+      }
+    },
+  };
+}
+
+module.exports = { panelPreferences, appearancePreferences };

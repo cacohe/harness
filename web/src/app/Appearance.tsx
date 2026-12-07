@@ -9,12 +9,12 @@ const modes: ThemeMode[] = ["system", "light", "dark"];
 const accents: Accent[] = ["blue", "violet", "green", "orange"];
 
 function storedMode(): ThemeMode {
-  const value = localStorage.getItem(THEME_KEY);
+  const value = window.harnessDesktop?.getAppearance?.().mode ?? localStorage.getItem(THEME_KEY);
   return modes.find((mode) => mode === value) ?? "system";
 }
 
 function storedAccent(): Accent {
-  const value = localStorage.getItem(ACCENT_KEY);
+  const value = window.harnessDesktop?.getAppearance?.().accent ?? localStorage.getItem(ACCENT_KEY);
   return accents.find((accent) => accent === value) ?? "blue";
 }
 
@@ -40,11 +40,13 @@ export function Appearance() {
 
   function selectMode(value: ThemeMode) {
     localStorage.setItem(THEME_KEY, value);
+    window.harnessDesktop?.setAppearance?.(value, accent);
     setMode(value);
   }
 
   function selectAccent(value: Accent) {
     localStorage.setItem(ACCENT_KEY, value);
+    window.harnessDesktop?.setAppearance?.(mode, value);
     setAccent(value);
   }
 

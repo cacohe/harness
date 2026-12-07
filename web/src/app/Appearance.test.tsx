@@ -25,3 +25,18 @@ it("stores appearance choices and follows system changes in system mode", () => 
   expect(document.documentElement.dataset.accent).toBe("green");
   vi.unstubAllGlobals();
 });
+
+it("restores and updates desktop appearance through the native bridge", () => {
+  const setAppearance = vi.fn();
+  vi.stubGlobal("harnessDesktop", {
+    getAppearance: () => ({ mode: "dark", accent: "violet" }),
+    setAppearance,
+  });
+  render(<Appearance />);
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(document.documentElement.dataset.accent).toBe("violet");
+  fireEvent.click(screen.getByLabelText("Appearance settings"));
+  fireEvent.click(screen.getByRole("button", { name: "Light" }));
+  expect(setAppearance).toHaveBeenCalledWith("light", "violet");
+  vi.unstubAllGlobals();
+});

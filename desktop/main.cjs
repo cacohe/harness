@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session } = require("electron");
 const { join } = require("node:path");
-const { panelPreferences } = require("./preferences.cjs");
+const { panelPreferences, appearancePreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
 
 function readLaunchUrl() {
@@ -23,6 +23,8 @@ function readLaunchUrl() {
 async function openWindow() {
   const launchUrl = readLaunchUrl();
   await app.whenReady();
+  const appearance = appearancePreferences(join(app.getPath("userData"), "appearance.json"));
+  nativeTheme.themeSource = appearance.get().mode;
   const browserSession = session.fromPartition("harness-desktop");
   browserSession.setPermissionCheckHandler(() => false);
   browserSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
@@ -65,6 +67,19 @@ async function openWindow() {
       panels.set(panel, value);
     } catch {
       console.error("Harness could not save the panel layout.");
+    }
+  });
+  ipcMain.on("harness:read-appearance", (event) => {
+    event.returnValue = fromWorkbench(event) ? appearance.get() : { mode: "system", accent: "blue" };
+  });
+  ipcMain.on("harness:write-appearance", (event, mode, accent) => {
+    if (!fromWorkbench(event)) return;
+    try {
+      if (!appearance.set(mode, accent)) return;
+      nativeTheme.themeSource = mode;
+      window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb");
+    } catch {
+      console.error("Harness could not save the appearance preference.");
     }
   });
 
