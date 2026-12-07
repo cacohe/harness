@@ -180,6 +180,40 @@ describe("Workbench", () => {
     expect(sessions.refreshSessionTitle).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a draft edited away and back to the submitted text", async () => {
+    let reply: ((response: Response) => void) | undefined;
+    let run: SessionController["currentRun"] = null;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).includes("/timeline")) {
+        return Response.json({ interactions: [], next_before_sequence: null });
+      }
+      if (init?.method === "POST") {
+        const { submission_id } = JSON.parse(String(init.body));
+        run = {
+          run_id: "run", session_id: "session", submission_id, status: "completed",
+          terminal: true, journal_version: 1, journal_sequence: 1, pending_tool_call_id: null,
+          tool_calls: [], final_text: "Done", final_artifacts: [], truncated: false, failure: null,
+        };
+        return new Promise<Response>((resolve) => { reply = resolve; });
+      }
+      return Response.json(run);
+    });
+    const sessions: SessionController = {
+      loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session",
+      currentRun: null, creating: false, mutationError: null, selectSession: vi.fn(),
+      createSession: vi.fn(), refreshSessionTitle: vi.fn(),
+    };
+    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    const composer = screen.getByLabelText("Message");
+    fireEvent.change(composer, { target: { value: "foo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.change(composer, { target: { value: "bar" } });
+    fireEvent.change(composer, { target: { value: "foo" } });
+    reply?.(Response.json(run));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(composer).toHaveValue("foo");
+  });
+
   it("lets the user retry a failed conversation load", async () => {
     let attempts = 0;
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {

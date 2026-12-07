@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type SetStateAction } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
@@ -10,11 +10,13 @@ type ConversationProps = {
   timeline: TimelineController;
   currentRun: CurrentRunController;
   message: string;
-  setMessage: (change: SetStateAction<string>) => void;
+  draftRevision: number;
+  setMessage: (message: string) => void;
+  clearMessage: (revision: number) => void;
   onAccepted: () => void;
 };
 
-export function ConversationPane({ timeline, currentRun, message, setMessage, onAccepted }: ConversationProps) {
+export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const latestSequence = timeline.interactions.at(-1)?.sequence_through;
@@ -67,10 +69,11 @@ export function ConversationPane({ timeline, currentRun, message, setMessage, on
         event.preventDefault();
         const submitted = message.trim();
         if (!submitted || !canSend) return;
+        const submittedRevision = draftRevision;
         pinnedToBottom.current = true;
         void currentRun.submit(submitted).then((accepted) => {
           if (accepted) {
-            setMessage((latest) => latest === message ? "" : latest);
+            clearMessage(submittedRevision);
             onAccepted();
           }
         });

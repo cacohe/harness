@@ -1,4 +1,4 @@
-import { useState, type SetStateAction } from "react";
+import { useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
@@ -19,15 +19,21 @@ export type WorkbenchProps = {
 };
 
 export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
-  const [drafts, setDrafts] = useState(() => new Map<string, string>());
-  function setMessage(change: SetStateAction<string>) {
+  const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
+  function setMessage(message: string) {
     setDrafts((current) => {
-      const previous = current.get(selectedSessionId) ?? "";
-      const value = typeof change === "function" ? change(previous) : change;
-      if (value === previous) return current;
+      const previous = current.get(selectedSessionId);
+      if (message === (previous?.message ?? "")) return current;
       const next = new Map(current);
-      if (value) next.set(selectedSessionId, value);
-      else next.delete(selectedSessionId);
+      next.set(selectedSessionId, { message, revision: (previous?.revision ?? 0) + 1 });
+      return next;
+    });
+  }
+  function clearMessage(revision: number) {
+    setDrafts((current) => {
+      if (current.get(selectedSessionId)?.revision !== revision) return current;
+      const next = new Map(current);
+      next.delete(selectedSessionId);
       return next;
     });
   }
@@ -35,8 +41,10 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
   return (
     <SelectedSessionWorkbench
       key={selectedSessionId}
-      message={drafts.get(selectedSessionId) ?? ""}
+      message={drafts.get(selectedSessionId)?.message ?? ""}
+      draftRevision={drafts.get(selectedSessionId)?.revision ?? 0}
       setMessage={setMessage}
+      clearMessage={clearMessage}
       client={client}
       sessions={sessions}
       selectedSessionId={selectedSessionId}
@@ -44,9 +52,11 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, message, setMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
   message: string;
-  setMessage: (change: SetStateAction<string>) => void;
+  draftRevision: number;
+  setMessage: (message: string) => void;
+  clearMessage: (revision: number) => void;
 }) {
   const timeline = useTimeline(client, selectedSessionId);
   const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
@@ -77,7 +87,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, message
         {sessionsCollapsed ? "Show sessions" : "Hide sessions"}
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
-      <ConversationPane timeline={timeline} currentRun={currentRun} message={message} setMessage={setMessage}
+      <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);

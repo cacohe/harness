@@ -11,7 +11,7 @@ it("follows new task activity until the reader scrolls into history", () => {
       interactions: [interaction], loading: false, loadingOlder: false, error: null,
       hasOlder: false, loadOlder: vi.fn(), refresh: vi.fn(),
     }} currentRun={{ run: null, busy: false, notice: null, submit: vi.fn(), cancel: vi.fn(), decide: vi.fn() }}
-    message="" setMessage={vi.fn()} onAccepted={vi.fn()} />;
+    message="" draftRevision={0} setMessage={vi.fn()} clearMessage={vi.fn()} onAccepted={vi.fn()} />;
   }
   const { rerender } = render(pane(1));
   const scroller = screen.getByRole("region", { name: "Conversation" }).querySelector(".conversation__scroll")!;
