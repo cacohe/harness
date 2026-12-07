@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -58,8 +57,8 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
 
 
 def _process_launcher(tmp_path, source):
-    import shutil
     import sys
+    import venv
 
     from src.cli.desktop import desktop_launcher
 
@@ -67,9 +66,9 @@ def _process_launcher(tmp_path, source):
     electron = package / "node_modules" / "electron"
     distribution = electron / "dist"
     distribution.mkdir(parents=True)
-    binary = distribution / Path(sys.executable).name
-    shutil.copy2(sys.executable, binary)
-    (electron / "path.txt").write_text(binary.name)
+    venv.EnvBuilder(with_pip=False, symlinks=False).create(distribution)
+    binary = distribution / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    (electron / "path.txt").write_text(str(binary.relative_to(distribution)))
     (package / "__main__.py").write_text(source)
     return desktop_launcher(tmp_path)
 
