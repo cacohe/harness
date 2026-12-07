@@ -3,7 +3,12 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
+
+from src.service.auth import MemoryTokenStore
+from src.service.config import LocalServiceConfig
+from src.service.server import local_server
 
 DesktopLauncher = Callable[[str], Awaitable[None]]
 
@@ -34,7 +39,7 @@ _WINDOW_ENV = frozenset(
 )
 
 
-def desktop_launcher(root: Path) -> DesktopLauncher:
+def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> DesktopLauncher:
     package = root / "desktop"
     electron = package / "node_modules" / "electron"
     try:
@@ -72,3 +77,28 @@ def desktop_launcher(root: Path) -> DesktopLauncher:
                     await process.wait()
 
     return launch
+
+
+async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bool:
+    async with local_server(config, MemoryTokenStore()) as (server, authenticator):
+
+        async def open_window() -> None:
+            try:
+                while not server.started:
+                    await asyncio.sleep(0.05)
+                grant = authenticator.browser_sessions.issue_bootstrap()
+                await launch(f"{authenticator.browser_origin}/?desktop=1#bootstrap={grant}")
+            finally:
+                server.should_exit = True
+
+        window = asyncio.create_task(open_window())
+        try:
+            await server.serve()
+            if window.done():
+                await window
+            return server.started
+        finally:
+            if not window.done():
+                window.cancel()
+                with suppress(asyncio.CancelledError):
+                    await window

@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
+from typing import TYPE_CHECKING
+
+from src.service.auth import KeyringTokenStore, LocalAuthenticator, TokenStore
+from src.service.config import LocalServiceConfig
+from src.service.instance_lock import SingleInstanceLock
+
+if TYPE_CHECKING:
+    import uvicorn
+
+
+@contextmanager
+def _service_locks(config: LocalServiceConfig) -> Iterator[None]:
+    database_paths = (config.paths.run_db, config.paths.tool_db, config.paths.control_db)
+    with ExitStack() as locks:
+        for path in sorted(database_paths):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock = path.with_suffix(path.suffix + ".service.lock")
+            locks.enter_context(SingleInstanceLock(lock))
+        yield
+
+
+@asynccontextmanager
+async def local_server(
+    config: LocalServiceConfig, tokens: TokenStore
+) -> AsyncIterator[tuple[uvicorn.Server, LocalAuthenticator]]:
+    import uvicorn
+
+    from src.service.api import create_app
+    from src.service.composition import create_local_service
+
+    with _service_locks(config):
+        token = tokens.load_or_create(config.profile_id)
+        authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
+        service = await create_local_service(config)
+        try:
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    create_app(
+                        service,
+                        authenticator,
+                        max_request_bytes=config.max_request_bytes,
+                        max_list_items=config.max_list_items,
+                        event_poll_seconds=config.event_poll_seconds,
+                    ),
+                    host=config.host,
+                    port=config.port,
+                    access_log=False,
+                    proxy_headers=False,
+                    timeout_graceful_shutdown=10,
+                )
+            )
+            yield server, authenticator
+        finally:
+            await service.close()
+
+
+async def serve_local(config: LocalServiceConfig) -> bool:
+    async with local_server(config, KeyringTokenStore()) as (server, _):
+        await server.serve()
+        return server.started

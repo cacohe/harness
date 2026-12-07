@@ -47,7 +47,7 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
             assert replay.status_code == 401
 
     monkeypatch.setattr(uvicorn.Server, "serve", serve)
-    monkeypatch.setattr("src.cli.main.desktop_launcher", lambda _root: launch)
+    monkeypatch.setattr("src.cli.main.desktop_launcher", lambda: launch)
 
     result = CliRunner().invoke(app, ["--config", str(config), "desktop"])
 
@@ -60,7 +60,7 @@ def _process_launcher(tmp_path, source):
     import sys
     import venv
 
-    from src.cli.desktop import desktop_launcher
+    from src.desktop.launcher import desktop_launcher
 
     package = tmp_path / "desktop"
     electron = package / "node_modules" / "electron"
@@ -138,8 +138,7 @@ def test_process_spawn_failure_propagates(tmp_path, monkeypatch):
 def test_desktop_service_listens_and_releases_port_after_launch_failure(tmp_path):
     import socket
 
-    from src.cli.main import _serve
-    from src.service.auth import MemoryTokenStore
+    from src.desktop.launcher import run_desktop
     from src.service.config import load_service_config
 
     with socket.socket() as probe:
@@ -158,7 +157,7 @@ def test_desktop_service_listens_and_releases_port_after_launch_failure(tmp_path
     async def exercise():
         with pytest.raises(RuntimeError, match="window failed"):
             await asyncio.wait_for(
-                _serve(config, MemoryTokenStore().load_or_create("default"), desktop=launch),
+                run_desktop(config, launch),
                 timeout=15,
             )
         with socket.socket() as probe:
