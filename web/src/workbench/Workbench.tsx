@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { ModelSettings } from "../app/ModelSettings";
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
 import { useTimeline } from "../sessions/useTimeline";
@@ -16,11 +17,13 @@ export type WorkbenchProps = {
   client: ApiClient;
   sessions: SessionController;
   selectedSessionId: string;
+  desktop?: boolean;
 };
 
-export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, desktop }: WorkbenchProps) {
   return (
     <SelectedSessionWorkbench
+      desktop={desktop}
       key={selectedSessionId}
       client={client}
       sessions={sessions}
@@ -29,7 +32,7 @@ export function Workbench({ client, sessions, selectedSessionId }: WorkbenchProp
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId }: WorkbenchProps) {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop }: WorkbenchProps) {
   const timeline = useTimeline(client, selectedSessionId);
   const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
@@ -59,7 +62,8 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId }: Workb
         {sessionsCollapsed ? "Show sessions" : "Hide sessions"}
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
-      <ConversationPane timeline={timeline} currentRun={currentRun} />
+      <ConversationPane timeline={timeline} currentRun={currentRun}
+        settings={desktop && <ModelSettings client={client} />} />
       {!contextCollapsed ? <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
       <button type="button" className="pane-toggle pane-toggle--context" onClick={toggleContext} aria-expanded={!contextCollapsed}>
         {contextCollapsed ? "Show run context" : "Collapse run context"}

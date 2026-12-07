@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 
 from src.application.agent import Agent, AgentSession
@@ -16,6 +16,7 @@ from src.core.ids import Clock, IdGenerator, ProfileId, RunId, SessionId, Submis
 from src.core.persistence.journal import JournalError, RunJournal
 from src.core.tools.policy import PolicyEffect
 from src.service.control_store import SessionRecord, SQLiteControlStore
+from src.service.model_settings import DesktopModelSettings
 from src.service.permissions import (
     PermissionAudit,
     PermissionLifetime,
@@ -40,7 +41,9 @@ class LocalAgentService:
         repository: ArtifactRepository,
         ownership: ArtifactOwnershipStore,
         permissions: PersistentPermissionPolicy,
+        model_settings: DesktopModelSettings | None = None,
     ) -> None:
+        self._model_settings = model_settings
         self._agent = agent
         self.store = store
         self._journal = journal
@@ -159,7 +162,23 @@ class LocalAgentService:
     ) -> RunState:
         record = await self._owned(session_id)
         async with self._handle(record) as handle:
-            state = await handle.submit(message, SubmissionId(submission_id), on_accept=on_accept)
+
+            def accepted(state: RunState) -> None:
+                if self._model_settings and state.status in (RunStatus.CREATED, RunStatus.RUNNING):
+                    self._model_settings.pin(state.run_id.value)
+                if on_accept:
+                    on_accept(state)
+
+            async with self._model_settings.operation() if self._model_settings else nullcontext():
+                try:
+                    state = await handle.submit(
+                        message, SubmissionId(submission_id), on_accept=accepted
+                    )
+                finally:
+                    if self._model_settings:
+                        head = await self._journal.load_head(SessionId(session_id))
+                        if head.state is not None and head.state.status.terminal:
+                            self._model_settings.release(head.state.run_id.value)
             await self.store.upsert_session(
                 replace(record, updated_at=max(record.updated_at, self._now()))
             )
@@ -247,7 +266,16 @@ class LocalAgentService:
         self, session_id: str, run_id: str, tool_call_id: str, approved: bool
     ) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:
-            return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+            async with (
+                self._model_settings.operation(run_id) if self._model_settings else nullcontext()
+            ):
+                try:
+                    return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+                finally:
+                    if self._model_settings:
+                        head = await self._journal.load_head(SessionId(session_id))
+                        if head.state is not None and head.state.status.terminal:
+                            self._model_settings.release(run_id)
 
     async def remember_permission(
         self,
@@ -344,7 +372,10 @@ class LocalAgentService:
 
     async def cancel(self, session_id: str, run_id: str) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:
-            return await handle.cancel(RunId(run_id))
+            state = await handle.cancel(RunId(run_id))
+            if self._model_settings and state.status.terminal:
+                self._model_settings.release(run_id)
+            return state
 
     async def close(self) -> None:
         self._closing = True
@@ -353,4 +384,6 @@ class LocalAgentService:
             await self._agent.close()
         finally:
             await asyncio.gather(*jobs, return_exceptions=True)
+            if self._model_settings:
+                self._model_settings.clear_runs()
             await self.store.close()

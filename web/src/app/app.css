@@ -74,3 +74,11 @@ dt { color: #95a7af; } dd { margin: 0; font-family: "Cascadia Code", monospace; 
 }
 
 .shell--desktop button:disabled { opacity: .6; cursor: default; }
+
+.shell__actions, .model-settings footer { display: flex; align-items: center; gap: .6rem; }
+.model-settings { width: min(30rem, 92vw); color: inherit; background: #151b20; border: 1px solid #465962; border-radius: .65rem; padding: 1.5rem; }
+.model-settings::backdrop { background: rgb(5 9 12 / 75%); }
+.model-settings fieldset { margin: 1rem 0; padding: 0; border: 0; display: grid; gap: 1rem; }
+.model-settings label { display: block; }
+.model-settings input:not([type=checkbox]) { display: block; width: 100%; margin-top: .35rem; padding: .6rem; border: 1px solid #465962; border-radius: .3rem; background: #101317; color: inherit; font: inherit; }
+.model-settings footer { margin-top: 1rem; justify-content: flex-end; }

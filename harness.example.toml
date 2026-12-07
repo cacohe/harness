@@ -1,3 +1,4 @@
+# Project default. Desktop Model settings can override it for this profile.
 model = "openai/gpt-4o-mini"
 profile_id = "default"
 host = "127.0.0.1"
