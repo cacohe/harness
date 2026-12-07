@@ -8,6 +8,28 @@ import { Workbench } from "./Workbench";
 const credential: BrowserSession = { token: "token", expiresAt: "2099-01-01T00:00:00Z" };
 
 describe("Workbench", () => {
+  it("sends with Enter, keeps Shift+Enter for a newline, and ignores composing Enter", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (String(url).includes("/timeline")) return Response.json({ interactions: [], next_before_sequence: null });
+      if (init?.method === "POST") return Response.json({ run_id: "run", session_id: "session", submission_id: "submitted", status: "completed", terminal: true,
+        journal_version: 1, journal_sequence: 1, pending_tool_call_id: null, tool_calls: [], final_text: null, final_artifacts: [], truncated: false, failure: null });
+      return Response.json(null);
+    });
+    const sessions: SessionController = {
+      loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
+      creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
+    };
+    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    const composer = screen.getByLabelText("Message");
+    fireEvent.change(composer, { target: { value: "Hello" } });
+    fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    fireEvent.keyDown(composer, { key: "Enter", isComposing: true });
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+  });
+
   it("renders semantic panes, chronological safe text, and keyboard collapse controls", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(

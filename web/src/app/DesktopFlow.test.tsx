@@ -20,6 +20,7 @@ it("shows the live model and authorized directory and opens desktop settings", a
   render(<App fetcher={fetcher} />);
   expect(await screen.findByText("openai/test")).toBeVisible();
   expect(screen.getByText("/src/project")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Model and project settings" }));
   expect(openSettings).toHaveBeenCalledOnce();
 });

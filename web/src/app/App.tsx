@@ -10,6 +10,7 @@ import {
 import { useSessions } from "../sessions/useSessions";
 import { Workbench } from "../workbench/Workbench";
 import { DesktopContext } from "./DesktopContext";
+import { Appearance } from "./Appearance";
 import { ModelSettings } from "./ModelSettings";
 import "./app.css";
 
@@ -146,20 +147,21 @@ function AuthenticatedShell({
   return (
     <main className={desktop ? "shell shell--desktop" : "shell"}>
       <header className="shell__bar">
-        <div>
+        <div className="shell__brand">
           {desktop ? <h1>Harness</h1> : <>
             <p className="shell__product">Harness</p>
             <h1>Harness is ready</h1>
           </>}
         </div>
         {desktop ? <DesktopContext client={client} refreshVersion={contextVersion} /> : null}
-        {desktop && window.harnessDesktop ? (
-          <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Model and project settings</button>
-        ) : null}
+        <div className="shell__actions">
+          {desktop && window.harnessDesktop ? (
+            <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Model and project settings</button>
+          ) : null}
+          <Appearance />
+          {!desktop ? <button type="button" onClick={() => void onSignOut(session)}>Sign out this tab</button> : null}
+        </div>
         {desktop && (!controller.selectedSessionId || controller.loading || controller.error) ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
-        <button type="button" onClick={() => void onSignOut(session)}>
-          {desktop ? "Sign out" : "Sign out this tab"}
-        </button>
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench

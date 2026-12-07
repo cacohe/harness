@@ -1,6 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session } = require("electron");
 const { join } = require("node:path");
-const { panelPreferences } = require("./preferences.cjs");
+const { panelPreferences, appearancePreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
 
 function readLaunchUrl() {
@@ -23,6 +23,8 @@ function readLaunchUrl() {
 async function openWindow() {
   const launchUrl = readLaunchUrl();
   await app.whenReady();
+  const appearance = appearancePreferences(join(app.getPath("userData"), "appearance.json"));
+  nativeTheme.themeSource = appearance.get().mode;
   const browserSession = session.fromPartition("harness-desktop");
   browserSession.setPermissionCheckHandler(() => false);
   browserSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
@@ -36,7 +38,7 @@ async function openWindow() {
     height: 840,
     minWidth: 360,
     minHeight: 560,
-    backgroundColor: "#101317",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb",
     show: false,
     webPreferences: {
       session: browserSession,
@@ -67,6 +69,19 @@ async function openWindow() {
       console.error("Harness could not save the panel layout.");
     }
   });
+  ipcMain.on("harness:read-appearance", (event) => {
+    event.returnValue = fromWorkbench(event) ? appearance.get() : { mode: "system", accent: "blue" };
+  });
+  ipcMain.on("harness:write-appearance", (event, mode, accent) => {
+    if (!fromWorkbench(event)) return;
+    try {
+      if (!appearance.set(mode, accent)) return;
+      nativeTheme.themeSource = mode;
+      window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb");
+    } catch {
+      console.error("Harness could not save the appearance preference.");
+    }
+  });
 
   let confirming = false;
   async function confirmAction(settings) {
@@ -79,7 +94,7 @@ async function openWindow() {
         message: settings ? "Open Harness settings?" : "Reconnect to Harness?",
         detail: settings
           ? "This closes the workbench and stops the local service. Finish active runs and copy unsent drafts before continuing."
-          : "This replaces the window's session. Copy unsent drafts before continuing. Active runs continue.",
+          : "This revokes local window and tab sessions, then authorizes a new window. Provider API keys are kept. Copy unsent drafts before continuing; active runs continue.",
         buttons: ["Cancel", action],
         defaultId: 0,
         cancelId: 0,
