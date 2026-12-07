@@ -32,6 +32,9 @@ jobs:
       - name: Install frontend
         run: npm --prefix web ci
 
+      - name: Test desktop preferences
+        run: node --test desktop/*.test.cjs
+
       - name: Test frontend
         run: npm --prefix web test -- --run
 

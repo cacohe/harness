@@ -23,6 +23,8 @@ Core does not choose a model, database, or working directory, and Harness does n
 
 ## Async API and Explicit Composition
 
+For the desktop preview, model settings, and project selection, see the [desktop setup guide](docs/local-agent.md#桌面预览版).
+
 For the Windows loopback service and CLI, see the [local agent guide](docs/local-agent.md).
 The single-machine service can expose bounded Native workspace tools from explicit trusted roots,
 with persistent permission rules, redacted audit records, execution-time revalidation, and CLI

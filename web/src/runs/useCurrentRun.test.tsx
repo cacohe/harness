@@ -83,7 +83,7 @@ describe("useCurrentRun", () => {
       useCurrentRun(client, "a", null, refreshTimeline),
     );
 
-    let submission: Promise<void> | undefined;
+    let submission: Promise<boolean> | undefined;
     act(() => { submission = result.current.submit("hello"); });
     await waitFor(() => expect(refreshTimeline).toHaveBeenCalled());
     unmount();
@@ -93,6 +93,20 @@ describe("useCurrentRun", () => {
     });
 
     expect(fetcher.mock.calls.some(([url]) => String(url).includes("/events"))).toBe(false);
+  });
+
+  it("follows a running session restored on opening the workbench", async () => {
+    const completed = run("a", "completed");
+    const client = new ApiClient(credential, vi.fn<typeof fetch>().mockImplementation(async (url) =>
+      String(url).includes("/events")
+        ? new Response("", { status: 200 })
+        : new Response(JSON.stringify(completed), { status: 200 }),
+    ));
+    const initial = run("a");
+    const refreshTimeline = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useCurrentRun(client, "a", initial, refreshTimeline));
+    await waitFor(() => expect(result.current.run?.status).toBe("completed"));
+    expect(refreshTimeline).toHaveBeenCalledTimes(1);
   });
 
   it("aborts an active follower when its session workbench unmounts", async () => {

@@ -1543,3 +1543,16 @@ def test_reported_tool_failure_detail_is_written_to_transcript():
         "error": "tool_failed",
         "detail": '{"message":"remote failed"}',
     }
+
+
+def test_model_credential_failure_commits_only_public_diagnosis():
+    from src.core.context.model import ModelProviderError
+
+    class ModelAuthenticationError(ModelProviderError):
+        code = RunErrorCode.MODEL_AUTHENTICATION_FAILED
+
+    coordinator_, _, _, _, _ = coordinator(responses=[ModelAuthenticationError("SECRET")])
+    outcome = run(coordinator_.advance(initial(), submit()))
+    assert outcome.state.failure.code.value == "model_authentication_failed"
+    assert outcome.state.failure.detail is None
+    assert "SECRET" not in outcome.state.failure.message

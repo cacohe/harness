@@ -106,7 +106,7 @@ export async function followRun(
       { signal },
     );
     if (!run) throw new Error("Run projection disappeared.");
-    if (run.terminal) return run;
+    if (run.terminal || run.status === "waiting_approval") return run;
   }
   const run = await client.requestDecoded(
     "GET",

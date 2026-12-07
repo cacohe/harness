@@ -12,6 +12,7 @@ import litellm
 
 from src.core.context.model import (
     ModelMessage,
+    ModelProviderError,
     ModelRequest,
     ModelResponse,
     ModelRole,
@@ -24,11 +25,20 @@ from src.core.tools.contracts import ToolSpec
 Completion = Callable[..., Awaitable[object]]
 
 
-class ModelProviderError(RuntimeError):
-    retryable = False
+class ModelCredentialMissingError(ModelProviderError):
+    code = RunErrorCode.MODEL_CREDENTIAL_MISSING
+
+
+class ModelAuthenticationError(ModelProviderError):
+    code = RunErrorCode.MODEL_AUTHENTICATION_FAILED
+
+
+class ModelNotFoundError(ModelProviderError):
+    code = RunErrorCode.MODEL_NOT_FOUND
 
 
 class ModelTimeoutError(ModelProviderError, TimeoutError):
+    code = RunErrorCode.MODEL_TIMED_OUT
     retryable = True
 
 
@@ -42,6 +52,10 @@ class ModelProtocolError(ModelProviderError):
 
 class ModelTransportError(ModelProviderError):
     retryable = True
+
+
+class ModelConnectionError(ModelTransportError):
+    code = RunErrorCode.MODEL_CONNECTION_FAILED
 
 
 @dataclass(slots=True)
@@ -162,12 +176,24 @@ class LiteLLMModelGateway:
             raise
         except ModelProviderError:
             raise
-        except (litellm.AuthenticationError, litellm.PermissionDeniedError):
-            raise ModelAccessError(RunErrorCode.MODEL_AUTH_FAILED) from None
-        except (litellm.APIConnectionError, litellm.Timeout):
-            raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
-        except TimeoutError:
+        except (litellm.AuthenticationError, litellm.InternalServerError) as error:
+            # LiteLLM wraps OpenAI's local missing-key exception as a 500 in
+            # some SDK versions. Only expose the category across this boundary.
+            if "Missing credentials. Please pass an `api_key`" in str(error) or (
+                "The api_key client option must be set" in str(error)
+            ):
+                raise ModelCredentialMissingError("Enter a provider credential") from None
+            if isinstance(error, litellm.AuthenticationError):
+                raise ModelAuthenticationError("The provider rejected the credential") from None
+            if "OpenAIException - Connection error." in str(error):
+                raise ModelConnectionError("Could not reach the model provider") from None
+            raise ModelTransportError("Model request failed") from None
+        except litellm.NotFoundError:
+            raise ModelNotFoundError("Model or endpoint was not found") from None
+        except (litellm.Timeout, TimeoutError):
             raise ModelTimeoutError("Model request timed out") from None
+        except (litellm.APIConnectionError, ConnectionError):
+            raise ModelConnectionError("Could not reach the model provider") from None
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ModelProtocolError("Model response was invalid") from None
         except Exception as error:

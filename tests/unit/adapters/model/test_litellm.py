@@ -1,6 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
+import litellm
 import pytest
 from src.adapters.model.litellm import (
     LiteLLMModelGateway,
@@ -425,3 +426,52 @@ def test_stream_cancellation_preserves_cancelled_error_after_bounded_close() -> 
         assert close_started.is_set()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("error_type", "code"),
+    [
+        (litellm.AuthenticationError, "model_authentication_failed"),
+        (litellm.NotFoundError, "model_not_found"),
+    ],
+)
+def test_provider_failures_return_safe_recovery_categories(error_type, code):
+    async def completion(**_kwargs):
+        raise error_type(message="SECRET", model="model", llm_provider="provider")
+
+    gateway = LiteLLMModelGateway("p/m", max_output_tokens=8, completion=completion)
+    with pytest.raises(ModelProviderError) as failure:
+        asyncio.run(gateway.complete(ModelRequest((ModelMessage(ModelRole.USER, "x"),))))
+    assert failure.value.code.value == code
+    assert "SECRET" not in str(failure.value)
+
+
+def test_missing_openai_credentials_use_public_category_without_network(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENAI_ADMIN_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    gateway = LiteLLMModelGateway(
+        "openai/gpt-4o-mini",
+        max_output_tokens=8,
+        api_base="http://127.0.0.1:1/v1",
+    )
+    with pytest.raises(ModelProviderError) as failure:
+        asyncio.run(gateway.complete(ModelRequest((ModelMessage(ModelRole.USER, "x"),))))
+    assert failure.value.code.value == "model_credential_missing"
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ConnectionError("secret"), "model_connection_failed"),
+        (TimeoutError("secret"), "model_timed_out"),
+    ],
+)
+def test_model_connection_failures_are_classified_without_provider_detail(error, code):
+    async def completion(**_kwargs):
+        raise error
+
+    gateway = LiteLLMModelGateway("p/m", max_output_tokens=8, completion=completion)
+    with pytest.raises(ModelProviderError) as failure:
+        asyncio.run(gateway.complete(ModelRequest((ModelMessage(ModelRole.USER, "x"),))))
+    assert failure.value.code.value == code
+    assert "secret" not in str(failure.value)

@@ -12,6 +12,15 @@ from src.service.server import local_server
 
 DesktopLauncher = Callable[[str], Awaitable[None]]
 
+
+class DesktopSettingsRequested(Exception):
+    """The user confirmed opening settings in the native window."""
+
+
+class _ReconnectRequested(Exception):
+    """The user confirmed replacing the desktop session."""
+
+
 # The window needs desktop session variables. Model provider credentials stay in Python.
 _WINDOW_ENV = frozenset(
     {
@@ -62,6 +71,11 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
         )
         try:
             await process.communicate(url.encode("ascii"))
+            # Only the Electron main process handles these native dialog actions.
+            if process.returncode == 42:
+                raise DesktopSettingsRequested
+            if process.returncode == 43:
+                raise _ReconnectRequested
             if process.returncode:
                 raise RuntimeError("The desktop window exited unsuccessfully")
         finally:
@@ -86,8 +100,14 @@ async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bo
             try:
                 while not server.started:
                     await asyncio.sleep(0.05)
-                grant = authenticator.browser_sessions.issue_bootstrap()
-                await launch(f"{authenticator.browser_origin}/?desktop=1#bootstrap={grant}")
+                sessions = authenticator.browser_sessions
+                while True:
+                    grant = sessions.issue_bootstrap()
+                    try:
+                        await launch(f"{authenticator.browser_origin}/?desktop=1#bootstrap={grant}")
+                        break
+                    except _ReconnectRequested:
+                        sessions.revoke_all()
             finally:
                 server.should_exit = True
 

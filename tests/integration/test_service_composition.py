@@ -1,5 +1,7 @@
 import asyncio
 import json
+from dataclasses import replace
+from unittest.mock import patch
 
 from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.tools.policy import PolicyEffect
@@ -47,12 +49,28 @@ def test_service_restart_reopens_existing_session_and_replays_submission(tmp_pat
         try:
             records = await service.list_sessions(limit=1)
             assert len(records) == 1 and records[0].session_id == session.session_id
+            assert records[0].title == "first"
             assert await service.current_run(session.session_id) == run
             assert await service.submit(session.session_id, "hello", "submission") == run
             assert model.calls == 1
             events = await service.store.read_events(run_id=run.run_id.value, after_id=0, limit=20)
             assert events[0].kind == "submission.accepted"
             assert events[-1].status == "completed"
+
+            from src.service.control_store import ControlStoreError
+
+            # A title write failure must not interrupt the model run. The next
+            # list also repairs records written by versions without auto-titles.
+            latest = await service.store.get_session(session.session_id)
+            assert latest is not None
+            await service.store.upsert_session(replace(latest, title=None))
+            with patch.object(service.store, "record_submission", side_effect=ControlStoreError):
+                assert (
+                    await service.submit(session.session_id, "hello", "another")
+                ).final_text == "answer"
+            recovered = await service.list_sessions(limit=1)
+            assert recovered[0].title == "hello"
+            assert (await service.store.get_session(session.session_id)).title == "hello"
         finally:
             await service.close()
 

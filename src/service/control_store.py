@@ -203,6 +203,32 @@ class SQLiteControlStore:
 
         return await self._run(write)
 
+    async def record_submission(
+        self, record: SessionRecord, message: str, at: str
+    ) -> SessionRecord:
+        title = record.title
+        if not title:
+            # Keep printable Unicode, whitespace boundaries and emoji/language joiners.
+            visible = "".join(
+                c if c.isprintable() or c in ("\u200c", "\u200d") else " " for c in message
+            )
+            text = " ".join(visible.split())
+            # 64 Unicode code points fit the session title's 256-byte UTF-8 limit.
+            title = text if len(text) <= 64 else text[:63].rstrip() + "…"
+
+        def write(db: sqlite3.Connection) -> SessionRecord:
+            row = db.execute(
+                f"""UPDATE sessions SET title = COALESCE(NULLIF(title, ''), ?),
+                    updated_at = MAX(updated_at, ?)
+                WHERE session_id = ? AND profile_id = ? RETURNING {_SESSION_COLUMNS}""",
+                (title or None, at, record.session_id, record.profile_id),
+            ).fetchone()
+            if row is None:
+                raise ControlStoreError
+            return SessionRecord(*row)
+
+        return await self._run(write)
+
     async def get_session(self, session_id: str) -> SessionRecord | None:
         SessionId(session_id)
 

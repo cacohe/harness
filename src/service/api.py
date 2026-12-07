@@ -226,6 +226,19 @@ def create_app(
         sessions.revoke(token)
         return Response(status_code=204)
 
+    @routes.get("/context")
+    async def context() -> JSONResponse:
+        return JSONResponse(
+            {
+                "model": model_settings.view()["model"] if model_settings else service.model,
+                "workspaces": [
+                    {"workspace_id": w.workspace_id, "root": str(w.root)}
+                    for w in service.workspaces
+                ],
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
     if model_settings is not None:
         settings = model_settings
 
@@ -275,7 +288,23 @@ def create_app(
                     "model_unreachable",
                     "Connection timed out. Check the base URL and network.",
                 )
-            except ModelProviderError:
+            except ModelProviderError as error:
+                if error.code in (
+                    RunErrorCode.MODEL_CONNECTION_FAILED,
+                    RunErrorCode.MODEL_TIMED_OUT,
+                ):
+                    return _error(
+                        422,
+                        "model_unreachable",
+                        "Could not reach the provider. Check the base URL and network.",
+                    )
+                if error.code in (
+                    RunErrorCode.MODEL_CREDENTIAL_MISSING,
+                    RunErrorCode.MODEL_AUTHENTICATION_FAILED,
+                ):
+                    return _error(
+                        422, "model_auth_failed", "Check the provider API key and model access."
+                    )
                 return _error(
                     422,
                     "model_failed",

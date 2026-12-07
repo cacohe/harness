@@ -1,6 +1,6 @@
 # 单机 Harness 服务和 CLI
 
-桌面用户可直接按下文的[桌面预览版](#桌面预览版源码启动)启动，在窗口内设置模型凭据。
+桌面用户可直接按下文的[桌面预览版](#桌面预览版)启动，在窗口内设置模型凭据。
 
 独立服务和 CLI 需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
 `openai/gpt-4o-mini`；先确认自己的账户可访问该模型，并在启动服务的同一个终端设置
@@ -116,46 +116,32 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
 长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
 
-## 桌面预览版（源码启动）
+## 桌面预览版
 
-桌面模式在 Electron 窗口中打开会话工作台，支持新建和恢复会话、发送消息、查看运行状态、
-审批工具调用和取消运行。开发版从源码检出启动。需要 Python 3.11+、uv、Node.js 24
-和可运行 Electron 的图形桌面。
+首次从源码安装需要 Python 3.11+（含 Tk）、uv、Node.js 24 和可运行 Electron 的图形桌面。在仓库根目录运行一次：
 
 ```sh
 uv sync --locked
 npm --prefix desktop ci
 npm --prefix desktop exec -- install-electron
-uv run --locked harness --config harness.toml desktop
 ```
 
-Linux 或 macOS 上可用
-`cp harness.example.toml harness.toml` 创建配置。桌面命令自己启动服务，关闭窗口即关闭
-服务，会话数据按配置保留。若同一配置已有 `harness serve` 进程，请先停止它。桌面模式使用
-进程内令牌授权窗口访问本地服务。
+之后在 Windows 双击 `desktop/Harness.cmd`，也可以为它创建桌面快捷方式。macOS 或 Linux 使用 `desktop/Harness.command`。从终端启动的等效命令是 `uv run --locked harness desktop`。桌面命令会启动本地服务，关闭窗口即关闭服务。
 
-### 在桌面配置模型
+### 配置模型和项目
 
-1. 打开 **Model settings**。首次使用缺少云端凭据时，按钮显示 **Configure model API key**。打开会话后，入口在消息输入框上方。
-2. 输入模型名，例如 `openai/gpt-4o-mini` 或账号可访问的 `anthropic/<模型名>`。OpenAI 兼容服务使用 `openai/<服务提供的模型名>`，并填写 API base URL，例如 `http://127.0.0.1:8000/v1`。远程自定义地址使用 HTTPS。无需认证的本地端点可留空 API key。
-3. 输入 API key，选择 **Test connection**。这会用当前表单向该模型发送一次简短请求，可能产生供应商费用。测试失败时检查提示，当前配置仍可使用。
-4. 选择 **Save settings**，在当前会话中发送一条消息。关闭并重新启动桌面后可继续使用。要更换 Key，在相同供应商和地址下输入新值并保存；要删除，选中 **Remove stored key for this endpoint** 后保存。
+1. 打开 **Model and project settings**。首次启动缺少默认 OpenAI 模型的凭据时，应用会直接打开设置。填写 LiteLLM 模型名称、供应商 API Key，以及兼容服务需要的 API base URL。自定义地址支持 HTTPS 和本机 HTTP；对无需认证的本机兼容服务，可以填写占位 Key `local`。
+2. 点击 **Test connection**，向所选模型发送一条简短消息。这会使用供应商额度。验证成功后，点击 **Add folder…**，选择项目并核对授权路径。可以添加多个目录，也可以留空，只使用对话。
+3. 点击 **Save** 启动工作台。窗口顶部显示实际生效的模型和授权目录。工作台内再次打开设置会重新启动本地服务，请先处理运行中的任务并保存需要保留的草稿。
 
-桌面首次使用 `harness.toml` 的模型。保存后，桌面使用该 `profile_id` 的模型及地址。Windows 将偏好保存在 `%APPDATA%/agent-harness/`，其他平台使用 `$XDG_CONFIG_HOME/agent-harness/` 或 `~/.config/agent-harness/`。JSON 仅包含模型和地址。删除对应配置文件可恢复项目模型。
+桌面启动会读取仓库根目录已有的 `harness.toml`。首次启动时若没有这个文件，会在 `.harness-local/` 下使用默认数据路径，工作区列表初始为空。可用 `harness --config PATH desktop` 显式指定基础配置。
 
-密钥按 profile、供应商及端点分别保存在 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service。测试时新输入的 Key 优先，其次是该端点的已存 Key。供应商默认地址还可回退到 `OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY`；自定义地址单独取 Key。系统凭据库不可用时，解锁它后再保存 Key，或在默认供应商地址使用环境变量。独立 `harness serve` 继续按项目配置和进程环境启动。
+原生设置按 profile 保存到控制数据库，优先于 TOML 中的模型和工作区。桌面工作台内的 **Model settings** 可以覆盖模型与供应商地址，并把密钥保存到系统凭据库。若两处都设置了模型，以工作台内的设置为准；项目目录始终以原生设置为准。独立的 `harness serve` 继续使用 TOML 和服务进程环境。
 
-桌面运行期间，现有 CLI 管理命令无法连接桌面服务，因为它们读取 Windows 凭据管理器中的
-令牌，而桌面服务使用独立的内存令牌。需要导出产物、查看审计或撤销权限时，先关闭桌面窗口，
-再在 Windows 上使用同一个配置文件运行以下命令，并在第二个终端执行管理命令。
+### 使用和恢复
 
-```powershell
-uv run --locked harness --config harness.toml serve
-```
+创建会话并输入任务。切换会话时，工作台会分别保留各会话的未发送草稿。关闭或重新授权窗口会清空内存草稿。已提交的对话历史保存在本地，面板折叠偏好会跨重启保存。
 
-切回桌面时先停止独立服务，再运行 `harness desktop`。两种模式使用相同配置中的持久化数据。
-关闭窗口会结束当前后端进程，请先处理正在执行的任务。
+对话中会显示运行状态、工具调用及结果。遇到审批时，核对工具名称、工作区和目标，再选择 **Approve** 或 **Deny**。即使折叠 **Run context** 也可以处理审批。模型请求失败时，根据对话中的提示检查设置、测试连接或恢复网络。
 
-桌面会话有效期为 12 小时。过期或退出登录后，需要关闭窗口并重新启动桌面以获得新会话。
-当前交付为源码启动的预览版；安装包、应用图标启动和窗口内重新授权属于后续工作。
-目前已完成 Linux 实际窗口启动和关闭验证，Windows 与 macOS 的真实桌面验证仍待完成。
+桌面会话有效期为 12 小时。退出或到期后，点击 **Reconnect** 并在原生对话框中确认即可重新授权。关闭桌面窗口会结束本地服务。需要使用独立 CLI 管理命令（例如导出产物或撤销权限）时，先关闭桌面版，然后在 Windows 上使用相同的数据路径启动 `harness serve`。

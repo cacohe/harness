@@ -18,12 +18,12 @@ from rich.console import Console
 from rich.markup import escape
 
 from src.cli.client import ApiError, LocalApiClient
-from src.desktop.launcher import desktop_launcher, run_desktop
+from src.desktop.launcher import DesktopSettingsRequested, desktop_launcher, run_desktop
 from src.service.auth import (
     AuthenticationError,
     KeyringTokenStore,
 )
-from src.service.config import LocalServiceConfig, load_service_config
+from src.service.config import LocalServiceConfig, default_desktop_config, load_service_config
 from src.service.server import serve_local
 
 app = typer.Typer(no_args_is_help=True)
@@ -103,10 +103,33 @@ def serve(ctx: typer.Context) -> None:
 
 
 @app.command()
-def desktop(ctx: typer.Context) -> None:
+def desktop(
+    ctx: typer.Context,
+    settings: Annotated[
+        bool, typer.Option("--settings", help="Edit settings before opening the window.")
+    ] = False,
+) -> None:
     """Start Harness in a local desktop window."""
+    from src.desktop.settings import (
+        SettingsRepairNeeded,
+        load_settings,
+        missing_key_notice,
+        save_settings,
+    )
+    from src.desktop.settings_dialog import edit_settings
+
     with _command_errors():
-        config = _config(ctx)
+        path = ctx.obj[0]
+        source = ctx.parent.get_parameter_source("config") if ctx.parent else None
+        if (
+            path == _CONFIG
+            and not path.exists()
+            and source is not None
+            and source.name == "DEFAULT"
+        ):
+            config = default_desktop_config(Path.cwd() / ".harness-local")
+        else:
+            config = _config(ctx)
         try:
             launch = desktop_launcher()
         except RuntimeError:
@@ -115,8 +138,34 @@ def desktop(ctx: typer.Context) -> None:
                 "npm --prefix desktop exec -- install-electron from the repository."
             )
             raise typer.Exit(1) from None
-        if not asyncio.run(run_desktop(config, launch)):
-            raise typer.Exit(1)
+        try:
+            current = load_settings(config)
+            notice = missing_key_notice(current)
+        except SettingsRepairNeeded as repair:
+            current = repair.candidate
+            notice = str(repair)
+        while True:
+            if settings or notice:
+                updated = edit_settings(current, config, notice=notice)
+                if updated is None and notice:
+                    return
+                if updated is not None:
+                    try:
+                        save_settings(config, updated)
+                    except RuntimeError as error:
+                        notice = str(error)
+                        current = updated
+                        continue
+                    current = updated
+                notice = None
+            try:
+                started = asyncio.run(run_desktop(current.apply(config), launch))
+            except DesktopSettingsRequested:
+                settings = True
+                continue
+            if not started:
+                raise typer.Exit(1)
+            return
 
 
 @app.command()

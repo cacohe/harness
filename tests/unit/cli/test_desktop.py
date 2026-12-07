@@ -164,3 +164,71 @@ def test_desktop_service_listens_and_releases_port_after_launch_failure(tmp_path
             assert probe.connect_ex(("127.0.0.1", port)) != 0
 
     asyncio.run(exercise())
+
+
+def test_reconnects_same_service_with_a_new_grant_and_retires_prior_session(tmp_path):
+    import socket
+
+    from src.desktop.launcher import run_desktop
+    from src.service.config import load_service_config
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config_path = tmp_path / "harness.toml"
+    config_path.write_text(f'model = "test/model"\nport = {port}\n')
+    config = load_service_config(config_path)
+    reconnect = _process_launcher(tmp_path, "import sys\nsys.stdin.read()\nraise SystemExit(43)\n")
+    sessions = []
+
+    async def launch(url):
+        origin = f"http://127.0.0.1:{port}"
+        async with httpx.AsyncClient(base_url=origin, trust_env=False) as client:
+            if sessions:
+                denied = await client.get("/v1/sessions", headers=sessions[0])
+                assert denied.status_code == 401
+            grant = parse_qs(urlsplit(url).fragment)["bootstrap"][0]
+            exchanged = await client.post(
+                "/v1/browser-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
+            )
+            exchanged.raise_for_status()
+            sessions.append(
+                {"Origin": origin, "Authorization": "Bearer " + exchanged.json()["token"]}
+            )
+            if len(sessions) == 1:
+                await reconnect(url)
+
+    assert asyncio.run(run_desktop(config, launch))
+    assert len(sessions) == 2
+    assert sessions[0] != sessions[1]
+
+
+def test_settings_exit_is_reported_to_desktop_entry_point(tmp_path):
+    from src.desktop.launcher import DesktopSettingsRequested
+
+    launch = _process_launcher(tmp_path, "import sys\nsys.stdin.read()\nraise SystemExit(42)\n")
+    with pytest.raises(DesktopSettingsRequested):
+        asyncio.run(launch("local-grant"))
+
+
+def test_double_click_launcher_uses_the_checkout_environment_from_another_directory(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if os.name == "nt":
+        pytest.skip("POSIX launcher")
+    root = tmp_path / "Harness checkout"
+    desktop = root / "desktop"
+    desktop.mkdir(parents=True)
+    launcher = desktop / "Harness.command"
+    source = Path(__file__).resolve().parents[3] / "desktop" / launcher.name
+    shutil.copy2(source, launcher)
+    cli = root / ".venv" / "bin" / "harness"
+    cli.parent.mkdir(parents=True)
+    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$PWD" "$@"\n')
+    cli.chmod(0o700)
+
+    result = subprocess.run([launcher], cwd=tmp_path, check=True, capture_output=True, text=True)
+    assert result.stdout.splitlines() == [str(root), "desktop"]

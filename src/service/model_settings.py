@@ -134,9 +134,16 @@ class ResolvedModel:
 
 
 class DesktopModelSettings:
-    def __init__(self, path: Path, project_model: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        project_model: str,
+        project_key: str | None = None,
+        project_base: str | None = None,
+    ) -> None:
         self.path = path
-        self.project = Endpoint(project_model)
+        self.project = Endpoint(project_model, project_base or "")
+        self.project_key = project_key
         self._active: ContextVar[ResolvedModel | None] = ContextVar("desktop_model", default=None)
         self._runs: dict[str, ResolvedModel] = {}
 
@@ -179,11 +186,17 @@ class DesktopModelSettings:
         if source == "Project configuration":
             # Keep LiteLLM's existing project endpoint/environment behavior until the first save.
             defaults = _DEFAULTS.get(endpoint.provider)
-            key = os.environ.get(defaults[0]) if defaults else None
+            key = self.project_key or (os.environ.get(defaults[0]) if defaults else None)
             credential = (
-                ("Environment" if key else "No saved key") if defaults else "Provider defaults"
+                "Project credential"
+                if self.project_key
+                else (
+                    ("Environment" if key else "No saved key") if defaults else "Provider defaults"
+                )
             )
-            return ResolvedModel(endpoint, key, credential, inherit_endpoint=True), source
+            return ResolvedModel(
+                endpoint, key, credential, inherit_endpoint=not bool(endpoint.api_base)
+            ), source
         return self.resolve(endpoint), source
 
     def view(self) -> dict[str, object]:

@@ -37,7 +37,9 @@ async def local_server(
         token = tokens.load_or_create(config.profile_id)
         authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
         settings = (
-            DesktopModelSettings(settings_file(config.profile_id), config.model)
+            DesktopModelSettings(
+                settings_file(config.profile_id), config.model, config.api_key, config.api_base
+            )
             if desktop
             else None
         )

@@ -21,6 +21,7 @@ from src.core.context.contracts import (
 from src.core.context.model import (
     ModelGateway,
     ModelMessage,
+    ModelProviderError,
     ModelRequest,
     snapshot_model_response,
 )
@@ -246,10 +247,12 @@ class RunCoordinator:
                     raw_response = await self._model.complete(
                         ModelRequest(window.messages, window.tools)
                     )
+                except ModelProviderError:
+                    raise
                 except TimeoutError:
                     raise _ModelGatewayTimedOut from None
                 response = snapshot_model_response(raw_response)
-        except ModelAccessError as error:
+        except (ModelProviderError, ModelAccessError) as error:
             return self._outcome(await driver.fail(error.code))
         except _ModelGatewayTimedOut:
             return self._outcome(await driver.fail(RunErrorCode.MODEL_FAILED))

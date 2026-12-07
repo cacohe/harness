@@ -95,6 +95,12 @@ class BrowserSessionManager:
                 return None
             return stored.expires_at
 
+    def revoke_all(self) -> None:
+        """Retire the closed desktop window's grants and tokens before reconnecting."""
+        with self._lock:
+            self._grants.clear()
+            self._tokens.clear()
+
     def revoke(self, token: str) -> None:
         if not isinstance(token, str):
             return

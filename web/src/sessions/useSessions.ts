@@ -25,6 +25,7 @@ export type SessionController = {
   mutationError: string | null;
   selectSession: (sessionId: string) => void;
   createSession: () => Promise<void>;
+  refreshSessionTitle: (sessionId: string) => Promise<void>;
 };
 
 export function useSessions(client: ApiClient): SessionController {
@@ -108,6 +109,20 @@ export function useSessions(client: ApiClient): SessionController {
     [sessions],
   );
 
+  const refreshSessionTitle = useCallback(async (sessionId: string) => {
+    try {
+      const page = await client.requestDecoded("GET", "/v1/sessions?limit=128", decodeSessionsResponse);
+      const updated = page.find((session) => session.session_id === sessionId);
+      if (updated) {
+        setSessions((value) => value.map((session) =>
+          session.session_id === sessionId ? updated : session,
+        ));
+      }
+    } catch {
+      // Titles will also be loaded on the next workbench launch.
+    }
+  }, [client]);
+
   const createSession = useCallback(async () => {
     if (creating) return;
     setCreating(true);
@@ -144,5 +159,6 @@ export function useSessions(client: ApiClient): SessionController {
     mutationError,
     selectSession,
     createSession,
+    refreshSessionTitle,
   };
 }

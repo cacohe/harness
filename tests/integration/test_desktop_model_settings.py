@@ -47,6 +47,26 @@ def test_credentials_scoped_and_environment_fallback(tmp_path, monkeypatch, vaul
     assert not vault and settings.resolve(local).key is None
 
 
+def test_project_model_credentials_apply_until_desktop_settings_are_saved(tmp_path, vault):
+    settings = DesktopModelSettings(
+        tmp_path / "prefs.json",
+        "openai/project",
+        project_key="project-key",
+        project_base="http://localhost:8000/v1",
+    )
+    initial, source = settings.active_preferences()
+    assert source == "Project configuration"
+    assert initial.endpoint == Endpoint("openai/project", "http://localhost:8000/v1")
+    assert initial.key == "project-key"
+
+    desktop = Endpoint.parse("openai/desktop", "http://localhost:8001/v1")
+    settings.save(desktop, "desktop-key", False)
+    active, source = settings.active_preferences()
+    assert source == "Desktop settings"
+    assert active.endpoint == desktop
+    assert active.key == "desktop-key"
+
+
 def test_failed_preference_write_restores_previous_key(tmp_path, monkeypatch, vault):
     settings = DesktopModelSettings(tmp_path / "prefs.json", "openai/project")
     local = Endpoint.parse("openai/old", "http://localhost:8000/v1")

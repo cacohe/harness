@@ -150,7 +150,12 @@ async def create_local_service(
         model = dependencies.model or (
             DesktopModelGateway(model_settings, output_limit)
             if model_settings
-            else LiteLLMModelGateway(config.model, max_output_tokens=output_limit)
+            else LiteLLMModelGateway(
+                config.model,
+                max_output_tokens=output_limit,
+                api_key=config.api_key,
+                api_base=config.api_base,
+            )
         )
 
         def request_factory(state: RunState, message: str) -> ContextRequest:
@@ -185,5 +190,16 @@ async def create_local_service(
         await store.close()
         raise
     return LocalAgentService(
-        agent, store, journal, journal, ids, clock, repository, journal, policy, model_settings
+        agent,
+        store,
+        journal,
+        journal,
+        ids,
+        clock,
+        repository,
+        journal,
+        policy,
+        config.model,
+        config.workspaces,
+        model_settings,
     )

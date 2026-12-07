@@ -66,7 +66,7 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create session" }));
 
     expect(await screen.findByRole("navigation", { name: "Sessions" })).toBeVisible();
-    expect(screen.getByText("session-")).toBeVisible();
+    expect(screen.getByRole("button", { name: /New conversation/ })).toHaveAttribute("aria-current", "page");
   });
 
   it("validates a restored token and returns to recovery on 401", async () => {

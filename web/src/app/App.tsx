@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient, ApiError } from "../api/client";
 import type { BrowserSession } from "../api/schema";
@@ -9,6 +9,7 @@ import {
 } from "../auth/browserSession";
 import { useSessions } from "../sessions/useSessions";
 import { Workbench } from "../workbench/Workbench";
+import { DesktopContext } from "./DesktopContext";
 import { ModelSettings } from "./ModelSettings";
 import "./app.css";
 
@@ -81,6 +82,8 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
     return () => window.clearTimeout(timer);
   }, [state]);
 
+  const onUnauthorized = useCallback(() => setState({ kind: "missing" }), []);
+
   async function signOut(session: BrowserSession) {
     try {
       await new ApiClient(session, fetcher).request("DELETE", "/v1/browser-sessions/current");
@@ -94,6 +97,12 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
 
   if (state.kind === "exchanging" || state.kind === "validating") {
     return <Status title="Opening Harness" detail={desktop ? "Connecting to the local service…" : "Securing this tab…"} />;
+  }
+  if (desktop && window.harnessDesktop && ["missing", "unavailable", "revocation-uncertain"].includes(state.kind)) {
+    const detail = state.kind === "revocation-uncertain"
+      ? "Signed out locally. The service could not confirm revocation."
+      : "Reconnect to authorize this window with the local service.";
+    return <Status title="Reconnect to Harness" detail={detail} reconnect={() => window.harnessDesktop?.reconnect()} />;
   }
   if (state.kind === "unavailable") {
     return <Status title="Harness is unavailable" detail={desktop ? "Close this window and run harness desktop again." : "Start harness serve, then run harness web again."} />;
@@ -110,22 +119,26 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
     return <Status title="Open Harness from the CLI" detail={desktop ? "Close this window and run harness desktop to reconnect." : "Run harness web to authorize this tab."} />;
   }
 
-  return <AuthenticatedShell desktop={desktop} session={state.session} fetcher={fetcher} onSignOut={signOut} />;
+  return <AuthenticatedShell desktop={desktop} session={state.session} fetcher={fetcher} onUnauthorized={onUnauthorized} onSignOut={signOut} />;
 }
 
 function AuthenticatedShell({
   desktop,
   session,
   fetcher,
+  onUnauthorized,
   onSignOut,
 }: {
   desktop: boolean;
   session: BrowserSession;
   fetcher: typeof fetch;
+  onUnauthorized: () => void;
   onSignOut: (session: BrowserSession) => Promise<void>;
 }) {
-  const client = useMemo(() => new ApiClient(session, fetcher), [fetcher, session]);
+  const client = useMemo(() => new ApiClient(session, fetcher, onUnauthorized), [fetcher, session, onUnauthorized]);
   const controller = useSessions(client);
+  const [contextVersion, setContextVersion] = useState(0);
+  const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
   const selected = controller.sessions.find(
     (item) => item.session_id === controller.selectedSessionId,
   );
@@ -139,18 +152,19 @@ function AuthenticatedShell({
             <h1>Harness is ready</h1>
           </>}
         </div>
-        <div className="shell__actions">
-          {desktop && (!controller.selectedSessionId || controller.loading || controller.error) && (
-            <ModelSettings client={client} />
-          )}
-          <button type="button" onClick={() => void onSignOut(session)}>
-            {desktop ? "Sign out" : "Sign out this tab"}
-          </button>
-        </div>
+        {desktop ? <DesktopContext client={client} refreshVersion={contextVersion} /> : null}
+        {desktop && window.harnessDesktop ? (
+          <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Model and project settings</button>
+        ) : null}
+        {desktop && (!controller.selectedSessionId || controller.loading || controller.error) ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
+        <button type="button" onClick={() => void onSignOut(session)}>
+          {desktop ? "Sign out" : "Sign out this tab"}
+        </button>
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench
           desktop={desktop}
+          onModelSettingsSaved={refreshContext}
           client={client}
           sessions={controller}
           selectedSessionId={controller.selectedSessionId}
@@ -185,13 +199,14 @@ function AuthenticatedShell({
   );
 }
 
-function Status({ title, detail }: { title: string; detail: string }) {
+function Status({ title, detail, reconnect }: { title: string; detail: string; reconnect?: () => void }) {
   return (
     <main className="status">
       <span className="status__marker" aria-hidden="true" />
       <p className="shell__product">Harness</p>
       <h1>{title}</h1>
       <p>{detail}</p>
+      {reconnect ? <button type="button" onClick={reconnect}>Reconnect</button> : null}
     </main>
   );
 }

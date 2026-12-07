@@ -1,0 +1,91 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { App } from "./App";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("shows the live model and authorized directory and opens desktop settings", async () => {
+  history.replaceState(null, "", "/?desktop=1");
+  sessionStorage.setItem("harness.browser-session", JSON.stringify({
+    token: "test-token", expiresAt: "2099-12-01T12:00:00Z",
+  }));
+  const openSettings = vi.fn();
+  vi.stubGlobal("harnessDesktop", { openSettings });
+  const fetcher = vi.fn<typeof fetch>(async (url) => Response.json(
+    url === "/v1/context"
+      ? { model: "openai/test", workspaces: [{ workspace_id: "project", root: "/src/project" }] }
+      : String(url).includes("/tasks") ? { tasks: [], next_cursor: null } : { sessions: [] },
+  ));
+  render(<App fetcher={fetcher} />);
+  expect(await screen.findByText("openai/test")).toBeVisible();
+  expect(screen.getByText("/src/project")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Model and project settings" }));
+  expect(openSettings).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])("refreshes the execution context after saving a different model (active session: %s)", async (activeSession) => {
+  history.replaceState(null, "", "/?desktop=1");
+  sessionStorage.setItem("harness.browser-session", JSON.stringify({
+    token: "test-token", expiresAt: "2099-12-01T12:00:00Z",
+  }));
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value() { this.open = true; },
+  });
+  let activeModel = "openai/old";
+  const sessions = activeSession ? [{
+    session_id: "session", profile_id: "default", title: "Conversation",
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", archived: false,
+  }] : [];
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === "/v1/context") {
+      return Response.json({ model: activeModel, workspaces: [] });
+    }
+    if (url === "/v1/model-settings" && init?.method === "GET") {
+      return Response.json({ model: activeModel, api_base: "", source: "Desktop settings", credential: "Environment", needs_key: false });
+    }
+    if (url === "/v1/model-settings" && init?.method === "PUT") {
+      activeModel = JSON.parse(String(init.body)).model;
+      return new Response(null, { status: 204 });
+    }
+    if (String(url).includes("/tasks")) return Response.json({ tasks: [], next_cursor: null });
+    if (String(url).includes("/timeline")) return Response.json({ interactions: [], next_before_sequence: null });
+    if (url === "/v1/sessions/session/run") return Response.json(null);
+    if (String(url).startsWith("/v1/sessions?")) return Response.json({ sessions });
+    throw new Error(`unexpected URL ${String(url)}`);
+  });
+
+  render(<App fetcher={fetcher} />);
+  expect(await screen.findByText("openai/old")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Model settings" }));
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "anthropic/new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  expect(await screen.findByText("Settings saved for the next run.")).toBeVisible();
+  expect(await screen.findByText("anthropic/new")).toBeVisible();
+  await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url === "/v1/context")).toHaveLength(2));
+});
+
+it("reconnects a signed-out desktop window from its recovery screen", () => {
+  history.replaceState(null, "", "/?desktop=1");
+  const reconnect = vi.fn();
+  vi.stubGlobal("harnessDesktop", { reconnect });
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+  expect(reconnect).toHaveBeenCalledOnce();
+});
+
+it("offers reconnect when the service revokes an already open desktop session", async () => {
+  history.replaceState(null, "", "/?desktop=1");
+  vi.stubGlobal("harnessDesktop", { reconnect: vi.fn() });
+  sessionStorage.setItem("harness.browser-session", JSON.stringify({
+    token: "revoked-after-validation", expiresAt: "2099-12-01T12:00:00Z",
+  }));
+  const fetcher = vi.fn<typeof fetch>(async (url) =>
+    url === "/v1/sessions?limit=1"
+      ? Response.json({ sessions: [] })
+      : Response.json({ error: { code: "unauthorized", message: "Unauthorized" } }, { status: 401 }),
+  );
+  render(<App fetcher={fetcher} />);
+  expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
+});

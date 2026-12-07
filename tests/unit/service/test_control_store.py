@@ -6,6 +6,27 @@ import pytest
 from src.application.observability import Observation
 
 
+def test_generated_title_handles_four_byte_text_and_control_characters(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        stamp = "2026-11-28T00:00:00Z"
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        try:
+            record = await store.upsert_session(
+                SessionRecord("session", "default", None, stamp, stamp)
+            )
+            title = "🌏" * 64
+            result = await store.record_submission(record, "\x00" + title + "\u202e", stamp)
+            assert result.title == title
+            assert len(result.title.encode("utf-8")) == 256
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+
+
 def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path):
     from src.service.control_store import SessionRecord, SQLiteControlStore
 
