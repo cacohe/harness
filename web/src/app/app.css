@@ -16,7 +16,7 @@
 }
 :root[data-accent="violet"] { --accent: #7652d5; --accent-hover: #6040bc; --soft: #f2efff; }
 :root[data-accent="green"] { --accent: #138669; --accent-hover: #086b51; --soft: #e9f7f0; }
-:root[data-accent="orange"] { --accent: #c96724; --accent-hover: #a94e14; --soft: #fff2e8; }
+:root[data-accent="orange"] { --accent: #a94e14; --accent-hover: #87380d; --soft: #fff2e8; }
 :root[data-theme="dark"] {
   --bg: #15191f; --surface: #1b2028; --rail: #191e25; --text: #edf1f6;
   --muted: #a4adbb; --line: #343d49; --soft: #23334c;
