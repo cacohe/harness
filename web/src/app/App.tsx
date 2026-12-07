@@ -137,6 +137,8 @@ function AuthenticatedShell({
 }) {
   const client = useMemo(() => new ApiClient(session, fetcher, onUnauthorized), [fetcher, session, onUnauthorized]);
   const controller = useSessions(client);
+  const [contextVersion, setContextVersion] = useState(0);
+  const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
   const selected = controller.sessions.find(
     (item) => item.session_id === controller.selectedSessionId,
   );
@@ -150,11 +152,11 @@ function AuthenticatedShell({
             <h1>Harness is ready</h1>
           </>}
         </div>
-        {desktop ? <DesktopContext client={client} /> : null}
+        {desktop ? <DesktopContext client={client} refreshVersion={contextVersion} /> : null}
         {desktop && window.harnessDesktop ? (
           <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Model and project settings</button>
         ) : null}
-        {desktop && (!controller.selectedSessionId || controller.loading || controller.error) ? <ModelSettings client={client} /> : null}
+        {desktop && (!controller.selectedSessionId || controller.loading || controller.error) ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
         <button type="button" onClick={() => void onSignOut(session)}>
           {desktop ? "Sign out" : "Sign out this tab"}
         </button>
@@ -162,6 +164,7 @@ function AuthenticatedShell({
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench
           desktop={desktop}
+          onModelSettingsSaved={refreshContext}
           client={client}
           sessions={controller}
           selectedSessionId={controller.selectedSessionId}

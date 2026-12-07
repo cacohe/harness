@@ -18,9 +18,10 @@ export type WorkbenchProps = {
   sessions: SessionController;
   selectedSessionId: string;
   desktop?: boolean;
+  onModelSettingsSaved?: () => void;
 };
 
-export function Workbench({ client, sessions, selectedSessionId, desktop }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, desktop, onModelSettingsSaved }: WorkbenchProps) {
   const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
   function setMessage(message: string) {
     setDrafts((current) => {
@@ -43,6 +44,7 @@ export function Workbench({ client, sessions, selectedSessionId, desktop }: Work
   return (
     <SelectedSessionWorkbench
       desktop={desktop}
+      onModelSettingsSaved={onModelSettingsSaved}
       key={selectedSessionId}
       message={drafts.get(selectedSessionId)?.message ?? ""}
       draftRevision={drafts.get(selectedSessionId)?.revision ?? 0}
@@ -55,7 +57,7 @@ export function Workbench({ client, sessions, selectedSessionId, desktop }: Work
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop, onModelSettingsSaved, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -91,7 +93,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
       <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
-        settings={desktop && <ModelSettings client={client} />}
+        settings={desktop && <ModelSettings client={client} onSaved={onModelSettingsSaved} />}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);

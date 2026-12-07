@@ -9,7 +9,7 @@ type Preferences = {
   needs_key: boolean;
 };
 
-export function ModelSettings({ client }: { client: ApiClient }) {
+export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [saved, setSaved] = useState<Preferences | null>(null);
   const [model, setModel] = useState("");
@@ -65,6 +65,7 @@ export function ModelSettings({ client }: { client: ApiClient }) {
       if (test) {
         setMessage("Connection successful. The model replied.");
       } else {
+        onSaved?.();
         setKey("");
         setRemove(false);
         const updated = await client.request<Preferences>("GET", "/v1/model-settings");

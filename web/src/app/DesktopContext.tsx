@@ -13,17 +13,17 @@ function readContext(value: unknown): Context {
   return { model: value.model, workspaces: value.workspaces };
 }
 
-export function DesktopContext({ client }: { client: ApiClient }) {
+export function DesktopContext({ client, refreshVersion }: { client: ApiClient; refreshVersion: number }) {
   const [context, setContext] = useState<Context>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     void client.requestDecoded("GET", "/v1/context", readContext, { signal: abort.signal }).then(
-      (result) => { if (!abort.signal.aborted) setContext(result); },
-      () => { if (!abort.signal.aborted) setFailed(true); },
+      (result) => { if (!abort.signal.aborted) { setContext(result); setFailed(false); } },
+      () => { if (!abort.signal.aborted) { setContext(undefined); setFailed(true); } },
     );
     return () => abort.abort();
-  }, [client]);
+  }, [client, refreshVersion]);
   return (
     <div className="desktop-context" aria-label="Execution context">
       {context ? <>
