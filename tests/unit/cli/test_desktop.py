@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
 import uvicorn
 from src.cli.main import app
 from typer.testing import CliRunner
@@ -53,3 +55,114 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
     assert result.exit_code == 0, result.exception
     assert len(servers) == 1 and servers[0].should_exit
     assert len(granted) == 1 and granted[0] not in result.output
+
+
+def _process_launcher(tmp_path, source):
+    import shutil
+    import sys
+
+    from src.cli.desktop import desktop_launcher
+
+    package = tmp_path / "desktop"
+    electron = package / "node_modules" / "electron"
+    distribution = electron / "dist"
+    distribution.mkdir(parents=True)
+    binary = distribution / Path(sys.executable).name
+    shutil.copy2(sys.executable, binary)
+    (electron / "path.txt").write_text(binary.name)
+    (package / "__main__.py").write_text(source)
+    return desktop_launcher(tmp_path)
+
+
+def test_real_child_receives_grant_on_stdin_without_provider_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-secret")
+    launch = _process_launcher(
+        tmp_path,
+        "import os, sys\n"
+        "assert sys.stdin.read() == 'local-grant'\n"
+        "assert 'OPENAI_API_KEY' not in os.environ\n",
+    )
+    asyncio.run(launch("local-grant"))
+
+
+def test_real_child_nonzero_exit_is_reported(tmp_path):
+    launch = _process_launcher(tmp_path, "raise SystemExit(7)\n")
+    with pytest.raises(RuntimeError, match="exited unsuccessfully"):
+        asyncio.run(launch("local-grant"))
+
+
+def test_real_child_is_reaped_after_cancellation(tmp_path, monkeypatch):
+    launch = _process_launcher(
+        tmp_path,
+        "import pathlib, sys, time\n"
+        "sys.stdin.read()\n"
+        "pathlib.Path(__file__).with_name('ready').touch()\n"
+        "time.sleep(60)\n",
+    )
+    processes = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def record_spawn(*args, **kwargs):
+        process = await spawn(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record_spawn)
+
+    async def exercise():
+        task = asyncio.create_task(launch("local-grant"))
+        try:
+            async with asyncio.timeout(10):
+                while not (tmp_path / "desktop" / "ready").exists():
+                    await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert len(processes) == 1
+        assert processes[0].returncode is not None
+
+    asyncio.run(exercise())
+
+
+def test_process_spawn_failure_propagates(tmp_path, monkeypatch):
+    launch = _process_launcher(tmp_path, "")
+
+    async def fail_spawn(*args, **kwargs):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fail_spawn)
+    with pytest.raises(OSError, match="spawn failed"):
+        asyncio.run(launch("local-grant"))
+
+
+def test_desktop_service_listens_and_releases_port_after_launch_failure(tmp_path):
+    import socket
+
+    from src.cli.main import _serve
+    from src.service.auth import MemoryTokenStore
+    from src.service.config import load_service_config
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config_path = tmp_path / "harness.toml"
+    config_path.write_text(f'model = "test/model"\nport = {port}\n')
+    config = load_service_config(config_path)
+
+    async def launch(url):
+        async with httpx.AsyncClient(trust_env=False) as client:
+            response = await client.get(f"http://127.0.0.1:{port}/v1/health")
+            assert response.json() == {"status": "ok"}
+        raise RuntimeError("window failed")
+
+    async def exercise():
+        with pytest.raises(RuntimeError, match="window failed"):
+            await asyncio.wait_for(
+                _serve(config, MemoryTokenStore().load_or_create("default"), desktop=launch),
+                timeout=15,
+            )
+        with socket.socket() as probe:
+            assert probe.connect_ex(("127.0.0.1", port)) != 0
+
+    asyncio.run(exercise())
