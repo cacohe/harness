@@ -26,6 +26,7 @@ function initialState(): AppState {
 }
 
 export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
+  const desktop = new URLSearchParams(location.search).get("desktop") === "1";
   const [state, setState] = useState<AppState>(initialState);
   const exchangeRef = useRef<Promise<BrowserSession> | null>(null);
   const validationRef = useRef<{ token: string; promise: Promise<unknown> } | null>(null);
@@ -91,31 +92,33 @@ export function App({ fetcher = fetch }: { fetcher?: typeof fetch }) {
   }
 
   if (state.kind === "exchanging" || state.kind === "validating") {
-    return <Status title="Opening Harness" detail="Securing this tab…" />;
+    return <Status title="Opening Harness" detail={desktop ? "Connecting to the local service…" : "Securing this tab…"} />;
   }
   if (state.kind === "unavailable") {
-    return <Status title="Harness is unavailable" detail="Start harness serve, then run harness web again." />;
+    return <Status title="Harness is unavailable" detail={desktop ? "Close this window and run harness desktop again." : "Start harness serve, then run harness web again."} />;
   }
   if (state.kind === "revocation-uncertain") {
     return (
       <Status
-        title="This tab is signed out"
+        title={desktop ? "Signed out of Harness" : "This tab is signed out"}
         detail="The server-side expiry remains authoritative because the service could not confirm revocation."
       />
     );
   }
   if (state.kind === "missing") {
-    return <Status title="Open Harness from the CLI" detail="Run harness web to authorize this tab." />;
+    return <Status title="Open Harness from the CLI" detail={desktop ? "Close this window and run harness desktop to reconnect." : "Run harness web to authorize this tab."} />;
   }
 
-  return <AuthenticatedShell session={state.session} fetcher={fetcher} onSignOut={signOut} />;
+  return <AuthenticatedShell desktop={desktop} session={state.session} fetcher={fetcher} onSignOut={signOut} />;
 }
 
 function AuthenticatedShell({
+  desktop,
   session,
   fetcher,
   onSignOut,
 }: {
+  desktop: boolean;
   session: BrowserSession;
   fetcher: typeof fetch;
   onSignOut: (session: BrowserSession) => Promise<void>;
@@ -127,14 +130,16 @@ function AuthenticatedShell({
   );
 
   return (
-    <main className="shell">
+    <main className={desktop ? "shell shell--desktop" : "shell"}>
       <header className="shell__bar">
         <div>
-          <p className="shell__product">Harness</p>
-          <h1>Harness is ready</h1>
+          {desktop ? <h1>Harness</h1> : <>
+            <p className="shell__product">Harness</p>
+            <h1>Harness is ready</h1>
+          </>}
         </div>
         <button type="button" onClick={() => void onSignOut(session)}>
-          Sign out this tab
+          {desktop ? "Sign out" : "Sign out this tab"}
         </button>
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
@@ -164,10 +169,10 @@ function AuthenticatedShell({
           ) : null}
           {!controller.loading && !controller.error && selected ? <p>Opening {selected.title || selected.session_id}…</p> : null}
         </div>
-        <dl>
+        {!desktop ? <dl>
           <div><dt>Connection</dt><dd>Local</dd></div>
           <div><dt>Credential</dt><dd>Tab scoped</dd></div>
-        </dl>
+        </dl> : null}
       </section>}
     </main>
   );

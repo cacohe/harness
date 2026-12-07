@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import webbrowser
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +18,13 @@ from rich.console import Console
 from rich.markup import escape
 
 from src.cli.client import ApiError, LocalApiClient
-from src.service.auth import AuthenticationError, KeyringTokenStore, LocalAuthenticator
+from src.cli.desktop import DesktopLauncher, desktop_launcher
+from src.service.auth import (
+    AuthenticationError,
+    KeyringTokenStore,
+    LocalAuthenticator,
+    MemoryTokenStore,
+)
 from src.service.config import LocalServiceConfig, load_service_config
 from src.service.instance_lock import SingleInstanceLock
 
@@ -90,19 +96,23 @@ def _client(
                 raise
 
 
-async def _serve(config: LocalServiceConfig, token: str) -> bool:
+async def _serve(
+    config: LocalServiceConfig, token: str, *, desktop: DesktopLauncher | None = None
+) -> bool:
     import uvicorn
 
     from src.service.api import create_app
     from src.service.composition import create_local_service
 
+    authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
     service = await create_local_service(config)
+    window: asyncio.Task[None] | None = None
     try:
         server = uvicorn.Server(
             uvicorn.Config(
                 create_app(
                     service,
-                    LocalAuthenticator(token, port=config.port),
+                    authenticator,
                     max_request_bytes=config.max_request_bytes,
                     max_list_items=config.max_list_items,
                     event_poll_seconds=config.event_poll_seconds,
@@ -114,10 +124,41 @@ async def _serve(config: LocalServiceConfig, token: str) -> bool:
                 timeout_graceful_shutdown=10,
             )
         )
+
+        async def open_desktop(launch: DesktopLauncher) -> None:
+            try:
+                while not server.started:
+                    await asyncio.sleep(0.05)
+                grant = authenticator.browser_sessions.issue_bootstrap()
+                await launch(f"{authenticator.browser_origin}/?desktop=1#bootstrap={grant}")
+            finally:
+                server.should_exit = True
+
+        if desktop is not None:
+            window = asyncio.create_task(open_desktop(desktop))
         await server.serve()
+        if window is not None and window.done():
+            await window
         return server.started
     finally:
-        await service.close()
+        try:
+            if window is not None and not window.done():
+                window.cancel()
+                with suppress(asyncio.CancelledError):
+                    await window
+        finally:
+            await service.close()
+
+
+@contextmanager
+def _service_locks(config: LocalServiceConfig) -> Iterator[None]:
+    database_paths = (config.paths.run_db, config.paths.tool_db, config.paths.control_db)
+    with ExitStack() as locks:
+        for path in sorted(database_paths):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock = path.with_suffix(path.suffix + ".service.lock")
+            locks.enter_context(SingleInstanceLock(lock))
+        yield
 
 
 @app.command()
@@ -125,14 +166,28 @@ def serve(ctx: typer.Context) -> None:
     """Start the loopback service."""
     with _command_errors():
         config = _config(ctx)
-        database_paths = (config.paths.run_db, config.paths.tool_db, config.paths.control_db)
-        with ExitStack() as locks:
-            for path in sorted(database_paths):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                lock = path.with_suffix(path.suffix + ".service.lock")
-                locks.enter_context(SingleInstanceLock(lock))
+        with _service_locks(config):
             token = KeyringTokenStore().load_or_create(config.profile_id)
             if not asyncio.run(_serve(config, token)):
+                raise typer.Exit(1)
+
+
+@app.command()
+def desktop(ctx: typer.Context) -> None:
+    """Start Harness in a local desktop window."""
+    with _command_errors():
+        config = _config(ctx)
+        try:
+            launch = desktop_launcher(Path(__file__).resolve().parents[2])
+        except RuntimeError:
+            error_console.print(
+                "Desktop shell missing. Run npm --prefix desktop ci and "
+                "npm --prefix desktop exec -- install-electron from the repository."
+            )
+            raise typer.Exit(1) from None
+        with _service_locks(config):
+            token = MemoryTokenStore().load_or_create(config.profile_id)
+            if not asyncio.run(_serve(config, token, desktop=launch)):
                 raise typer.Exit(1)
 
 

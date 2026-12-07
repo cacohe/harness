@@ -68,3 +68,19 @@
   .workbench__sessions,
   .workbench__context { transition: transform 140ms ease; }
 }
+
+.shell--desktop .workbench {
+  min-height: 0;
+  padding-top: 3rem;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.shell--desktop .pane-toggle { top: .55rem; padding: .35rem .6rem; }
+.shell--desktop .pane-toggle--sessions { left: 1rem; }
+.shell--desktop .pane-toggle--context { right: 1rem; }
+.shell--desktop .workbench__sessions,
+.shell--desktop .workbench__context { background: #151a1f; }
+
+.shell--desktop .workbench__sessions { resize: none; }
+.shell--desktop .composer textarea { border-radius: .5rem; }
+.shell--desktop .conversation__timeline { overflow-wrap: anywhere; }

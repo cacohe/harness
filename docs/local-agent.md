@@ -113,3 +113,36 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 文件、搜索、补丁、Git 状态和 Native 命令工具。Web UI 已提供会话列表、对话历史、
 消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
 长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
+
+## 桌面预览版（源码启动）
+
+桌面模式在 Electron 窗口中打开会话工作台，支持新建和恢复会话、发送消息、查看运行状态、
+审批工具调用和取消运行。开发版从源码检出启动。需要 Python 3.11+、uv、Node.js 24
+和可运行 Electron 的图形桌面。
+
+```sh
+uv sync --locked
+npm --prefix desktop ci
+npm --prefix desktop exec -- install-electron
+uv run --locked harness --config harness.toml desktop
+```
+
+沿用上文的模型配置及服务进程凭据。Linux 或 macOS 上可用
+`cp harness.example.toml harness.toml` 创建配置。桌面命令自己启动服务，关闭窗口即关闭
+服务，会话数据按配置保留。若同一配置已有 `harness serve` 进程，请先停止它。桌面模式使用
+进程内认证，Windows 凭据管理器仅用于原有的独立服务和 CLI 模式。
+
+桌面运行期间，现有 CLI 管理命令无法连接桌面服务，因为它们读取 Windows 凭据管理器中的
+令牌，而桌面服务使用独立的内存令牌。需要导出产物、查看审计或撤销权限时，先关闭桌面窗口，
+再在 Windows 上使用同一个配置文件运行以下命令，并在第二个终端执行管理命令。
+
+```powershell
+uv run --locked harness --config harness.toml serve
+```
+
+切回桌面时先停止独立服务，再运行 `harness desktop`。两种模式使用相同配置中的持久化数据。
+关闭窗口会结束当前后端进程，请先处理正在执行的任务。
+
+桌面会话有效期为 12 小时。过期或退出登录后，需要关闭窗口并重新启动桌面以获得新会话。
+当前交付为源码启动的预览版；安装包、应用图标启动和窗口内重新授权属于后续工作。
+目前已完成 Linux 实际窗口启动和关闭验证，Windows 与 macOS 的真实桌面验证仍待完成。

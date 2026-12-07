@@ -1,0 +1,9 @@
+{
+  "name": "harness-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}
