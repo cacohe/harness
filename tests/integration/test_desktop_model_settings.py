@@ -183,3 +183,69 @@ def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vau
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_approval_resume_keeps_original_model_then_next_run_uses_new_model(
+    tmp_path, monkeypatch, vault
+):
+    from src.core.context.model import ModelResponse, ModelToolCall
+    from src.service.config import WorkspaceConfig
+    from src.service.model_settings import DesktopModelGateway
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    settings = DesktopModelSettings(tmp_path / "prefs.json", "openai/first")
+    first = Endpoint.parse("openai/first", "http://localhost:8000/v1")
+    second = Endpoint.parse("openai/second", "http://localhost:8001/v1")
+    settings.save(first, "first-key", False)
+    calls = []
+
+    async def complete(self, request):
+        resolved = await self.settings.active_model()
+        calls.append((resolved.endpoint, resolved.key))
+        if len(calls) == 1:
+            return ModelResponse(
+                tool_calls=(
+                    ModelToolCall(
+                        "patch-call",
+                        "apply_patch",
+                        json.dumps(
+                            {
+                                "path": "created.txt",
+                                "sha256_before": "missing",
+                                "patch": "--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1,1 @@\n+ok\n",
+                            }
+                        ),
+                    ),
+                )
+            )
+        return ModelResponse("done")
+
+    monkeypatch.setattr(DesktopModelGateway, "complete", complete)
+    config = LocalServiceConfig(
+        ServicePaths(
+            tmp_path / "run", tmp_path / "tools", tmp_path / "control", tmp_path / "artifacts"
+        ),
+        "openai/first",
+        workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+    )
+
+    async def scenario():
+        service = await create_local_service(config, model_settings=settings)
+        try:
+            session = await service.create_session()
+            waiting = await service.submit(session.session_id, "Create file", "one")
+            assert waiting.status.value == "waiting_approval"
+            settings.save(second, "second-key", False)
+            resumed = await service.decide(
+                session.session_id, waiting.run_id.value, "patch-call", True
+            )
+            assert resumed.final_text == "done"
+            next_run = await service.submit(session.session_id, "Continue", "two")
+            assert next_run.final_text == "done"
+            assert calls == [(first, "first-key"), (first, "first-key"), (second, "second-key")]
+            assert not settings._runs
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())

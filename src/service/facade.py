@@ -162,10 +162,23 @@ class LocalAgentService:
     ) -> RunState:
         record = await self._owned(session_id)
         async with self._handle(record) as handle:
+
+            def accepted(state: RunState) -> None:
+                if self._model_settings and state.status in (RunStatus.CREATED, RunStatus.RUNNING):
+                    self._model_settings.pin(state.run_id.value)
+                if on_accept:
+                    on_accept(state)
+
             async with self._model_settings.operation() if self._model_settings else nullcontext():
-                state = await handle.submit(
-                    message, SubmissionId(submission_id), on_accept=on_accept
-                )
+                try:
+                    state = await handle.submit(
+                        message, SubmissionId(submission_id), on_accept=accepted
+                    )
+                finally:
+                    if self._model_settings:
+                        head = await self._journal.load_head(SessionId(session_id))
+                        if head.state is not None and head.state.status.terminal:
+                            self._model_settings.release(head.state.run_id.value)
             await self.store.upsert_session(
                 replace(record, updated_at=max(record.updated_at, self._now()))
             )
@@ -253,8 +266,16 @@ class LocalAgentService:
         self, session_id: str, run_id: str, tool_call_id: str, approved: bool
     ) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:
-            async with self._model_settings.operation() if self._model_settings else nullcontext():
-                return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+            async with (
+                self._model_settings.operation(run_id) if self._model_settings else nullcontext()
+            ):
+                try:
+                    return await handle.decide_tool_call(RunId(run_id), tool_call_id, approved)
+                finally:
+                    if self._model_settings:
+                        head = await self._journal.load_head(SessionId(session_id))
+                        if head.state is not None and head.state.status.terminal:
+                            self._model_settings.release(run_id)
 
     async def remember_permission(
         self,
@@ -351,7 +372,10 @@ class LocalAgentService:
 
     async def cancel(self, session_id: str, run_id: str) -> RunState:
         async with self._handle(await self._owned(session_id)) as handle:
-            return await handle.cancel(RunId(run_id))
+            state = await handle.cancel(RunId(run_id))
+            if self._model_settings and state.status.terminal:
+                self._model_settings.release(run_id)
+            return state
 
     async def close(self) -> None:
         self._closing = True
@@ -360,4 +384,6 @@ class LocalAgentService:
             await self._agent.close()
         finally:
             await asyncio.gather(*jobs, return_exceptions=True)
+            if self._model_settings:
+                self._model_settings.clear_runs()
             await self.store.close()

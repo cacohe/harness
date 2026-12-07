@@ -138,6 +138,7 @@ class DesktopModelSettings:
         self.path = path
         self.project = Endpoint(project_model)
         self._active: ContextVar[ResolvedModel | None] = ContextVar("desktop_model", default=None)
+        self._runs: dict[str, ResolvedModel] = {}
 
     def current(self) -> tuple[Endpoint, str]:
         try:
@@ -223,9 +224,29 @@ class DesktopModelSettings:
             finally:
                 temporary.unlink(missing_ok=True)
 
+    def pin(self, run_id: str) -> None:
+        resolved = self._active.get()
+        if resolved is not None:
+            self._runs.setdefault(run_id, resolved)
+
+    def release(self, run_id: str) -> None:
+        self._runs.pop(run_id, None)
+
+    def clear_runs(self) -> None:
+        self._runs.clear()
+
     @asynccontextmanager
-    async def operation(self) -> AsyncIterator[None]:
-        resolved, _ = await asyncio.to_thread(self.active_preferences)
+    async def operation(self, run_id: str | None = None) -> AsyncIterator[None]:
+        if run_id is None:
+            fresh, _ = await asyncio.to_thread(self.active_preferences)
+            resolved = fresh
+        else:
+            pinned = self._runs.get(run_id)
+            if pinned is None:
+                raise SettingsError(
+                    "This run's model settings are unavailable. Cancel it and start a new run."
+                )
+            resolved = pinned
         token = self._active.set(resolved)
         try:
             yield
