@@ -112,6 +112,8 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 
 ## 桌面预览版
 
+Windows x64 可安装版的下载、安装、升级和限制见 [Windows 桌面预览指南](windows-desktop-preview.md)。以下步骤适用于从源码运行桌面版，需要开发工具；安装版无需这些工具，且始终读取 `%APPDATA%\harness\config.toml`。
+
 首次从源码安装需要 Python 3.11+（含 Tk）、uv、Node.js 24 和可运行 Electron 的图形桌面。在仓库根目录运行一次：
 
 ```sh

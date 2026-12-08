@@ -1,0 +1,72 @@
+name: Windows desktop installer
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-desktop.yml"
+      - "desktop/**"
+      - "src/**"
+      - "scripts/build-windows-desktop.ps1"
+      - "pyproject.toml"
+      - "uv.lock"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            desktop/ui/package-lock.json
+
+      - name: Build desktop installer
+        shell: pwsh
+        run: ./scripts/build-windows-desktop.ps1
+
+      - name: Install and smoke-check packaged application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = @(Get-ChildItem desktop/release/installer -Filter 'Harness-Setup-*-x64.exe')
+          if ($installer.Count -ne 1 -or $installer[0].Length -lt 1000000) { throw 'Installer missing or empty.' }
+          $expected = (Get-Content desktop/release/installer/SHA256SUMS.txt).Split(' ')[0]
+          $actual = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw 'Installer checksum mismatch.' }
+          $install = Join-Path $env:RUNNER_TEMP 'HarnessPreviewInstall'
+          $process = Start-Process $installer[0].FullName -ArgumentList @('/S', "/D=$install") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Silent install failed: $($process.ExitCode)" }
+          $backend = Join-Path $install 'resources/backend/HarnessBackend.exe'
+          foreach ($path in @($backend, (Join-Path $install 'Harness.exe'), (Join-Path $install 'resources/app.asar'), (Join-Path $install 'resources/backend/src/desktop/ui_dist/.vite/manifest.json'))) {
+            if (-not (Test-Path $path -PathType Leaf)) { throw "Installed file missing: $path" }
+          }
+          $smoke = Start-Process $backend -ArgumentList '--self-test' -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { throw "Frozen backend self-test failed: $($smoke.ExitCode)" }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Harness.lnk'
+          if (-not (Test-Path $shortcut -PathType Leaf)) { throw 'Start Menu shortcut missing.' }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+          if ($target -ne $backend) { throw "Start Menu target is wrong: $target" }
+
+      - name: Upload unsigned internal preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-windows-x64-preview
+          path: |
+            desktop/release/installer/Harness-Setup-*-x64.exe
+            desktop/release/installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
