@@ -182,6 +182,62 @@ def test_external_settings_defer_cleanup_while_service_is_running(tmp_path, monk
     assert _pending_credentials(database) == ()
 
 
+def test_failed_save_cannot_retire_other_profiles_current_credential(tmp_path, monkeypatch):
+    from src.service import model_settings
+    from src.service.control_store import SQLiteControlStore
+    from src.service.model_settings import CanonicalModelSettings
+
+    passwords = {}
+
+    class Vault:
+        def set_password(self, service, account, value):
+            passwords[service, account] = value
+
+        def get_password(self, service, account):
+            return passwords.get((service, account))
+
+        def delete_password(self, service, account):
+            passwords.pop((service, account))
+
+    monkeypatch.setattr(model_settings, "_vault", Vault)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    source_a = tmp_path / "a.toml"
+    source_b = tmp_path / "b.toml"
+    source_a.write_text(
+        f'schema_version = 1\nprofile_id = "alice"\ndata_root = "{shared}"\n'
+        '[model]\nname = "openai/a"\n'
+    )
+    source_b.write_text(
+        f'schema_version = 1\nprofile_id = "bob"\ndata_root = "{shared}"\n'
+        '[model]\nname = "openai/b"\n'
+    )
+    database = shared / "control.db"
+
+    async def initialize():
+        control = SQLiteControlStore(database)
+        await control.open()
+        await control.close()
+
+    asyncio.run(initialize())
+    alice = CanonicalModelSettings(source_a, binding_db=database)
+    bob = CanonicalModelSettings(source_b, binding_db=database)
+    endpoint = Endpoint.parse("openai/a", "")
+    alice.save(endpoint, "alice-secret", False, alice.view()["revision"])
+    old_reference = load_service_config(source_a).credential_ref
+    stale = alice.view()["revision"]
+    source_a.write_text(source_a.read_text() + "# concurrent edit\n")
+    with pytest.raises(ValueError, match="changed"):
+        alice.save(endpoint, "replacement", False, stale)
+    assert _pending_credentials(database) == (old_reference,)
+    bob.cleanup_retired_credentials()
+    assert load_service_config(source_a).credential_ref == old_reference
+    assert "alice-secret" in passwords.values()
+    alice.save(endpoint, "", True, alice.view()["revision"])
+    assert "alice-secret" not in passwords.values()
+    assert _pending_credentials(database) == ()
+
+
 def test_remove_preserves_legacy_migration_credential(tmp_path, monkeypatch):
     from src.service import model_settings
     from src.service.model_settings import CanonicalModelSettings

@@ -293,6 +293,7 @@ class CanonicalModelSettings(DesktopModelSettings):
         if config.schema_version != 1:
             raise ValueError("Canonical model settings require a versioned TOML file")
         super().__init__(path, config.model, project_base=config.api_base)
+        self._profile_id = config.profile_id
         self._binding_db = binding_db
         self._service_owner = service_owner
         self._retired_credentials: set[str] = set()
@@ -311,10 +312,25 @@ class CanonicalModelSettings(DesktopModelSettings):
             return
         try:
             with closing(sqlite3.connect(self._binding_db, timeout=5.0)) as db, db:
-                db.execute(
-                    "INSERT OR IGNORE INTO pending_keyring_deletions (credential_ref) VALUES (?)",
+                owner = (str(self.path.absolute()), self._profile_id)
+                existing = db.execute(
+                    "SELECT owner_config_path, owner_profile_id "
+                    "FROM pending_keyring_deletions WHERE credential_ref=?",
                     (reference,),
-                )
+                ).fetchone()
+                if existing is None:
+                    db.execute(
+                        "INSERT INTO pending_keyring_deletions "
+                        "(credential_ref, owner_config_path, owner_profile_id) VALUES (?, ?, ?)",
+                        (reference, *owner),
+                    )
+                elif existing != owner:
+                    # Ambiguous ownership cannot be proven safe to delete.
+                    db.execute(
+                        "UPDATE pending_keyring_deletions SET owner_config_path=NULL, "
+                        "owner_profile_id=NULL WHERE credential_ref=?",
+                        (reference,),
+                    )
         except sqlite3.Error:
             raise SettingsError("Could not record the old credential for cleanup.") from None
 
@@ -356,10 +372,27 @@ class CanonicalModelSettings(DesktopModelSettings):
                     with closing(sqlite3.connect(self._binding_db, timeout=5.0)) as db, db:
                         db.execute("BEGIN IMMEDIATE")
                         references = db.execute(
-                            "SELECT credential_ref FROM pending_keyring_deletions"
+                            "SELECT credential_ref, owner_config_path, owner_profile_id "
+                            "FROM pending_keyring_deletions"
                         ).fetchall()
-                        for (reference,) in references:
-                            if reference == current or not self._owned_credential(reference):
+                        for reference, owner_path, owner_profile in references:
+                            if (
+                                reference == current
+                                or not self._owned_credential(reference)
+                                or owner_path is None
+                                or owner_profile is None
+                            ):
+                                continue
+                            try:
+                                owner = load_service_config(Path(owner_path))
+                            except (OSError, ValueError):
+                                continue
+                            if (
+                                owner.schema_version != 1
+                                or owner.profile_id != owner_profile
+                                or owner.paths.control_db != self._binding_db
+                                or owner.credential_ref == reference
+                            ):
                                 continue
                             if db.execute(
                                 "SELECT 1 FROM run_model_bindings WHERE credential_ref=? LIMIT 1",

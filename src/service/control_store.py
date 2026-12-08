@@ -159,7 +159,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4, 5, 6, 7):
+            elif version not in (1, 2, 3, 4, 5, 6, 7, 8):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -173,6 +173,20 @@ class SQLiteControlStore:
                 db.executescript(_MODEL_BINDING_SCHEMA)
             if version < 7:
                 db.executescript(_PENDING_KEYRING_SCHEMA)
+            if version < 8:
+                columns = {
+                    row[1] for row in db.execute("PRAGMA table_info(pending_keyring_deletions)")
+                }
+                db.execute("BEGIN IMMEDIATE")
+                if "owner_config_path" not in columns:
+                    db.execute(
+                        "ALTER TABLE pending_keyring_deletions ADD COLUMN owner_config_path TEXT"
+                    )
+                if "owner_profile_id" not in columns:
+                    db.execute(
+                        "ALTER TABLE pending_keyring_deletions ADD COLUMN owner_profile_id TEXT"
+                    )
+                db.execute("PRAGMA user_version = 8")
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
@@ -181,7 +195,10 @@ class SQLiteControlStore:
             db.execute(
                 "SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0"
             )
-            db.execute("SELECT credential_ref FROM pending_keyring_deletions LIMIT 0")
+            db.execute(
+                "SELECT credential_ref, owner_config_path, owner_profile_id "
+                "FROM pending_keyring_deletions LIMIT 0"
+            )
 
         async with self._lock:
             if not self._opened:
