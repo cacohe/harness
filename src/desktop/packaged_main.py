@@ -47,7 +47,7 @@ def _self_test() -> None:
     root = desktop_ui_root()
     _safe_file(root, "index.html")
     _manifest(root)
-    uvicorn.Config(FastAPI()).load()
+    uvicorn.Config(FastAPI(), log_config=None).load()
     if getattr(sys, "frozen", False):
         installed_electron_executable(Path(sys.executable))
 

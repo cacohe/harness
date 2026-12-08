@@ -57,6 +57,28 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
     assert len(granted) == 1 and granted[0] not in result.output
 
 
+def test_frozen_windowed_service_can_start_without_standard_streams(tmp_path, monkeypatch):
+    import sys
+
+    from src.service.auth import MemoryTokenStore
+    from src.service.config import load_service_config
+    from src.service.server import local_server
+
+    config_path = tmp_path / "harness.toml"
+    config_path.write_text('model = "test/model"\n')
+    config = load_service_config(config_path)
+
+    async def exercise():
+        async with local_server(config, MemoryTokenStore(), desktop=True) as (server, _):
+            assert server.config.app is not None
+
+    with monkeypatch.context() as context:
+        context.setattr(sys, "frozen", True, raising=False)
+        context.setattr(sys, "stdout", None)
+        context.setattr(sys, "stderr", None)
+        asyncio.run(exercise())
+
+
 def _process_launcher(tmp_path, source):
     import sys
     import venv
