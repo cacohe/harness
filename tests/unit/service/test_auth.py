@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import pytest
+from src.desktop.sessions import DesktopSessionManager
 from src.service.auth import (
     AuthenticatedPrincipal,
     AuthenticationError,
@@ -11,7 +12,6 @@ from src.service.auth import (
     LocalAuthenticator,
     MemoryTokenStore,
 )
-from src.service.browser_sessions import BrowserSessionManager
 
 
 @dataclass
@@ -66,30 +66,30 @@ def test_invalid_token_error_does_not_echo_token():
     assert "agent-harness.local" not in str(error.value)
 
 
-def test_local_auth_accepts_valid_browser_token_and_exposes_expiry():
+def test_local_auth_accepts_valid_desktop_token_and_exposes_expiry():
     clock = MutableClock(datetime(2026, 12, 1, tzinfo=UTC))
-    sessions = BrowserSessionManager("daily", clock)
+    sessions = DesktopSessionManager("daily", clock)
     keyring_token = MemoryTokenStore().load_or_create("daily")
     auth = LocalAuthenticator(
-        keyring_token, port=8765, profile_id="daily", browser_sessions=sessions
+        keyring_token, port=8765, profile_id="daily", desktop_sessions=sessions
     )
     grant = sessions.issue_bootstrap()
-    browser_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
+    desktop_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
 
-    principal = auth.authorize(f"Bearer {browser_token}", "http://127.0.0.1:8765")
+    principal = auth.authorize(f"Bearer {desktop_token}", "http://127.0.0.1:8765")
 
-    assert principal == AuthenticatedPrincipal("daily", CredentialKind.BROWSER, expires_at)
-    assert auth.authorize(f"Bearer {browser_token}", None) == principal
+    assert principal == AuthenticatedPrincipal("daily", CredentialKind.DESKTOP, expires_at)
+    assert auth.authorize(f"Bearer {desktop_token}", None) == principal
 
 
-def test_local_auth_rejects_expired_browser_token():
+def test_local_auth_rejects_expired_desktop_token():
     clock = MutableClock(datetime(2026, 12, 1, tzinfo=UTC))
-    sessions = BrowserSessionManager("default", clock)
+    sessions = DesktopSessionManager("default", clock)
     keyring_token = MemoryTokenStore().load_or_create("default")
-    auth = LocalAuthenticator(keyring_token, port=8765, browser_sessions=sessions)
+    auth = LocalAuthenticator(keyring_token, port=8765, desktop_sessions=sessions)
     grant = sessions.issue_bootstrap()
-    browser_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
+    desktop_token, expires_at = sessions.exchange(grant, origin="http://127.0.0.1:8765", port=8765)
     clock.current = expires_at
 
     with pytest.raises(AuthenticationError):
-        auth.authorize(f"Bearer {browser_token}", "http://127.0.0.1:8765")
+        auth.authorize(f"Bearer {desktop_token}", "http://127.0.0.1:8765")

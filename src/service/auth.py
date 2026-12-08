@@ -11,7 +11,7 @@ from importlib import import_module
 from typing import Protocol
 
 from src.core.ids import ProfileId
-from src.service.browser_sessions import BrowserSessionManager
+from src.desktop.sessions import DesktopSessionManager
 
 _KEYRING_SERVICE = "agent-harness.local"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
@@ -29,7 +29,7 @@ class TokenStore(Protocol):
 
 class CredentialKind(StrEnum):
     KEYRING = "keyring"
-    BROWSER = "browser"
+    DESKTOP = "desktop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,22 +90,22 @@ class LocalAuthenticator:
         *,
         port: int,
         profile_id: str = "default",
-        browser_sessions: BrowserSessionManager | None = None,
+        desktop_sessions: DesktopSessionManager | None = None,
     ) -> None:
         self._token = _validate_token(token)
         self._port = port
         self._profile_id = ProfileId(profile_id).value
-        self._browser_sessions = browser_sessions or BrowserSessionManager(
+        self._desktop_sessions = desktop_sessions or DesktopSessionManager(
             self._profile_id, _SystemClock()
         )
 
     @property
-    def browser_origin(self) -> str:
+    def desktop_origin(self) -> str:
         return f"http://127.0.0.1:{self._port}"
 
     @property
-    def browser_sessions(self) -> BrowserSessionManager:
-        return self._browser_sessions
+    def desktop_sessions(self) -> DesktopSessionManager:
+        return self._desktop_sessions
 
     def authorize(self, authorization: str | None, origin: str | None) -> AuthenticatedPrincipal:
         if not allowed_origin(origin, self._port):
@@ -115,7 +115,7 @@ class LocalAuthenticator:
             raise AuthenticationError
         if hmac.compare_digest(token, self._token):
             return AuthenticatedPrincipal(self._profile_id, CredentialKind.KEYRING, None)
-        expires_at = self._browser_sessions.authorize(token)
+        expires_at = self._desktop_sessions.authorize(token)
         if expires_at is None:
             raise AuthenticationError
-        return AuthenticatedPrincipal(self._profile_id, CredentialKind.BROWSER, expires_at)
+        return AuthenticatedPrincipal(self._profile_id, CredentialKind.DESKTOP, expires_at)

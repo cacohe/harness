@@ -13,8 +13,8 @@ function readLaunchUrl() {
     !url.port ||
     url.username ||
     url.password ||
-    url.pathname !== "/" ||
-    url.search !== "?desktop=1" ||
+    url.pathname !== "/desktop" ||
+    url.search ||
     !/^#bootstrap=[A-Za-z0-9_-]{43}$/.test(url.hash)
   ) throw new Error("Invalid launch request");
   return url;
@@ -93,7 +93,7 @@ async function openWindow() {
         message: settings ? "Open Harness settings?" : "Reconnect to Harness?",
         detail: settings
           ? "This closes the workbench and stops the local service. Finish active runs and copy unsent drafts before continuing."
-          : "This revokes local window and tab sessions, then authorizes a new window. Provider API keys are kept. Copy unsent drafts before continuing; active runs continue.",
+          : "This revokes the local window session, then authorizes a new window. Provider API keys are kept. Copy unsent drafts before continuing; active runs continue.",
         buttons: ["Cancel", action],
         defaultId: 0,
         cancelId: 0,

@@ -100,11 +100,11 @@ async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bo
             try:
                 while not server.started:
                     await asyncio.sleep(0.05)
-                sessions = authenticator.browser_sessions
+                sessions = authenticator.desktop_sessions
                 while True:
                     grant = sessions.issue_bootstrap()
                     try:
-                        await launch(f"{authenticator.browser_origin}/?desktop=1#bootstrap={grant}")
+                        await launch(f"{authenticator.desktop_origin}/desktop#bootstrap={grant}")
                         break
                     except _ReconnectRequested:
                         sessions.revoke_all()
