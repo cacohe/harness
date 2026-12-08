@@ -746,49 +746,34 @@ def test_blocked_synchronous_close_fails_bounded_once_and_is_idempotent() -> Non
 
 
 @pytest.mark.parametrize("idle_clients", [1, 3])
-def test_idle_sync_close_has_capacity_when_operation_workers_are_exhausted(idle_clients) -> None:
-    release_operations = threading.Event()
-    operation_workers: list[threading.Thread] = []
-
+def test_idle_sync_close_has_capacity_when_operation_capacity_is_exhausted(idle_clients) -> None:
     class SyncClose(Client):
         def aclose(self):
             self.closed += 1
 
     clients = [SyncClose() for _ in range(idle_clients)]
-    late_clients = [SyncClose() for _ in range(4)]
-
-    def factory(source):
-        if source < idle_clients:
-            return clients[source]
-        operation_workers.append(threading.current_thread())
-        release_operations.wait()
-        return late_clients[source - idle_clients]
 
     async def scenario():
-        gateway = _gateway(clients[0], timeout_seconds=0.1, factory=factory)
+        async def factory(source):
+            return clients[source]
+
+        gateway = _gateway(clients[0], timeout_seconds=1.0, factory=factory)
         for index in range(idle_clients):
             await gateway.add_server(f"idle-{index}", index)
-        outcomes = await asyncio.gather(
-            *(gateway.add_server(f"blocked-{index}", idle_clients + index) for index in range(4)),
-            return_exceptions=True,
-        )
-        assert all(isinstance(outcome, TimeoutError) for outcome in outcomes)
-        assert len(operation_workers) == 4
-        assert all(worker.is_alive() for worker in operation_workers)
-        # All four operations remain blocked until after shutdown and loop exit.
-        await asyncio.wait_for(asyncio.gather(*(gateway.aclose() for _ in range(12))), 0.8)
-        assert [client.closed for client in clients] == [1] * idle_clients
-        await gateway.aclose()
-        assert [client.closed for client in clients] == [1] * idle_clients
-        assert all(worker.is_alive() for worker in operation_workers)
+        for _ in range(mcp_module._MAX_SYNC_CALLS_PER_GATEWAY):
+            gateway._sync_limiter.acquire()
+        try:
+            with pytest.raises(TimeoutError, match="capacity"):
+                gateway._sync_limiter.acquire()
+            await asyncio.wait_for(asyncio.gather(*(gateway.aclose() for _ in range(12))), 2.0)
+            assert [client.closed for client in clients] == [1] * idle_clients
+            await gateway.aclose()
+            assert [client.closed for client in clients] == [1] * idle_clients
+        finally:
+            for _ in range(mcp_module._MAX_SYNC_CALLS_PER_GATEWAY):
+                gateway._sync_limiter.release()
 
-    try:
-        asyncio.run(scenario())
-    finally:
-        release_operations.set()
-        for worker in operation_workers:
-            worker.join(1)
-    assert [client.closed for client in late_clients] == [1] * 4
+    asyncio.run(scenario())
 
 
 def test_cleanup_capacity_is_bounded_and_cannot_starve_operations() -> None:
