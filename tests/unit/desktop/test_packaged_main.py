@@ -65,7 +65,7 @@ def test_packaged_entry_reports_cli_failure_returned_without_exception(tmp_path,
     assert shown == ["Harness could not start. Check the installation and local settings."]
 
 
-def test_self_test_fails_when_uvicorn_cannot_load_protocols(monkeypatch):
+def test_self_test_fails_without_opening_modal_dialog(tmp_path, monkeypatch):
     import uvicorn
     from src.desktop import packaged_main
 
@@ -75,6 +75,9 @@ def test_self_test_fails_when_uvicorn_cannot_load_protocols(monkeypatch):
     monkeypatch.setattr(uvicorn.Config, "load", fail_load)
     shown: list[str] = []
     monkeypatch.setattr(packaged_main, "show_startup_error", shown.append)
+    report = tmp_path / "selftest.txt"
+    monkeypatch.setenv("HARNESS_SELFTEST_REPORT", str(report))
 
     assert packaged_main.main(["--self-test"]) == 1
-    assert shown == ["Harness could not start. Check the installation and local settings."]
+    assert shown == []
+    assert "protocol import missing" in report.read_text()

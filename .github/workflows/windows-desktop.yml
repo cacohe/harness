@@ -48,14 +48,26 @@ jobs:
           $actual = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw 'Installer checksum mismatch.' }
           $install = Join-Path $env:RUNNER_TEMP 'HarnessPreviewInstall'
-          $process = Start-Process $installer[0].FullName -ArgumentList @('/S', "/D=$install") -Wait -PassThru
+          $process = Start-Process $installer[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
+          if (-not $process.WaitForExit(120000)) {
+            Stop-Process -Id $process.Id -Force
+            throw 'Silent install timed out.'
+          }
           if ($process.ExitCode -ne 0) { throw "Silent install failed: $($process.ExitCode)" }
           $backend = Join-Path $install 'resources/backend/HarnessBackend.exe'
           foreach ($path in @($backend, (Join-Path $install 'Harness.exe'), (Join-Path $install 'resources/app.asar'), (Join-Path $install 'resources/backend/src/desktop/ui_dist/.vite/manifest.json'))) {
             if (-not (Test-Path $path -PathType Leaf)) { throw "Installed file missing: $path" }
           }
-          $smoke = Start-Process $backend -ArgumentList '--self-test' -Wait -PassThru
-          if ($smoke.ExitCode -ne 0) { throw "Frozen backend self-test failed: $($smoke.ExitCode)" }
+          $env:HARNESS_SELFTEST_REPORT = Join-Path $env:RUNNER_TEMP 'harness-self-test.txt'
+          $smoke = Start-Process $backend -ArgumentList '--self-test' -PassThru
+          if (-not $smoke.WaitForExit(60000)) {
+            Stop-Process -Id $smoke.Id -Force
+            throw 'Frozen backend self-test timed out.'
+          }
+          if ($smoke.ExitCode -ne 0) {
+            if (Test-Path $env:HARNESS_SELFTEST_REPORT) { Write-Output (Get-Content $env:HARNESS_SELFTEST_REPORT -Raw) }
+            throw "Frozen backend self-test failed: $($smoke.ExitCode)"
+          }
           $shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Harness.lnk'
           if (-not (Test-Path $shortcut -PathType Leaf)) { throw 'Start Menu shortcut missing.' }
           $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath

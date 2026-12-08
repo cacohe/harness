@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -61,7 +62,15 @@ def main(argv: list[str] | None = None) -> int:
         if run_cli(["--config", str(config), "desktop"]) != 0:
             raise RuntimeError("Desktop command failed")
         return 0
-    except Exception:
+    except Exception as error:
+        if args == ["--self-test"]:
+            report = os.environ.get("HARNESS_SELFTEST_REPORT")
+            if report:
+                try:
+                    Path(report).write_text(f"{type(error).__name__}: {error}", encoding="utf-8")
+                except OSError:
+                    pass
+            return 1
         show_startup_error("Harness could not start. Check the installation and local settings.")
         return 1
 
