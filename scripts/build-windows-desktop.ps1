@@ -1,0 +1,61 @@
+param()
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+if (-not $IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+    throw 'The Harness installer can only be built on Windows x64.'
+}
+
+$repository = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location $repository
+$env:LITELLM_LOCAL_MODEL_COST_MAP = 'True'
+
+npm --prefix desktop/ui ci
+if ($LASTEXITCODE -ne 0) { throw 'Desktop renderer install failed.' }
+npm --prefix desktop/ui run build
+if ($LASTEXITCODE -ne 0) { throw 'Desktop renderer build failed.' }
+
+$built = Join-Path $repository 'desktop/ui/dist'
+$checkedIn = Join-Path $repository 'src/desktop/ui_dist'
+$builtFiles = @(Get-ChildItem $built -Recurse -File | ForEach-Object { $_.FullName.Substring($built.Length + 1) } | Sort-Object)
+$checkedFiles = @(Get-ChildItem $checkedIn -Recurse -File | ForEach-Object { $_.FullName.Substring($checkedIn.Length + 1) } | Sort-Object)
+if (Compare-Object $builtFiles $checkedFiles) { throw 'The checked-in desktop renderer is stale.' }
+foreach ($relative in $builtFiles) {
+    $left = (Get-FileHash (Join-Path $built $relative) -Algorithm SHA256).Hash
+    $right = (Get-FileHash (Join-Path $checkedIn $relative) -Algorithm SHA256).Hash
+    if ($left -ne $right) { throw "The checked-in desktop renderer is stale: $relative" }
+}
+
+uv sync --locked --no-dev
+if ($LASTEXITCODE -ne 0) { throw 'Python dependency install failed.' }
+$python = Join-Path $repository '.venv/Scripts/python.exe'
+uv pip install --python $python 'pyinstaller==6.16.0'
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller install failed.' }
+
+$backendRoot = Join-Path $repository 'desktop/release/backend'
+New-Item -ItemType Directory -Force $backendRoot | Out-Null
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name HarnessBackend --contents-directory . `
+    --distpath $backendRoot --workpath (Join-Path $repository 'desktop/release/pyinstaller-work') `
+    --specpath (Join-Path $repository 'desktop/release') `
+    --paths $repository --collect-all litellm --collect-submodules keyring.backends `
+    --copy-metadata keyring --copy-metadata litellm `
+    --add-data "src/desktop/ui_dist;src/desktop/ui_dist" `
+    src/desktop/packaged_main.py
+if ($LASTEXITCODE -ne 0) { throw 'Frozen backend build failed.' }
+
+$backend = Join-Path $backendRoot 'HarnessBackend/HarnessBackend.exe'
+if (-not (Test-Path $backend)) { throw 'Frozen backend executable is missing.' }
+
+npm --prefix desktop ci
+if ($LASTEXITCODE -ne 0) { throw 'Electron dependency install failed.' }
+npm --prefix desktop run build:windows
+if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed.' }
+
+$installerRoot = Join-Path $repository 'desktop/release/installer'
+$installers = @(Get-ChildItem $installerRoot -File -Filter 'Harness-Setup-*-x64.exe')
+if ($installers.Count -ne 1 -or $installers[0].Length -lt 1000000) {
+    throw 'Expected one nonempty x64 installer.'
+}
+$hash = (Get-FileHash $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -Path (Join-Path $installerRoot 'SHA256SUMS.txt') -Value "$hash  $($installers[0].Name)" -Encoding ascii
