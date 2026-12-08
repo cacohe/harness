@@ -23,7 +23,7 @@ Core does not choose a model, database, or working directory, and Harness does n
 
 ## Async API and Explicit Composition
 
-For the desktop preview, model settings, and project selection, see the [desktop setup guide](docs/local-agent.md#桌面预览版).
+For the downloadable Windows x64 internal preview, see the [Windows desktop preview guide](docs/windows-desktop-preview.md). For source launch, model settings, and project selection, see the [desktop setup guide](docs/local-agent.md#桌面预览版).
 The workbench frontend lives in `desktop/ui`, with packaged assets in `src/desktop/ui_dist`.
 `harness serve` exposes the local API only; there is no standalone browser entry point.
 
