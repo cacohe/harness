@@ -1,15 +1,14 @@
-# Project default. Desktop Model settings can override it for this profile.
-model = "openai/gpt-4o-mini"
+# User configuration. Copy to harness.toml for this checkout, or use --config PATH.
+schema_version = 1
 profile_id = "default"
-host = "127.0.0.1"
+data_root = ".harness-local"
+
+[server]
 port = 8765
 
-[paths]
-run_db = ".harness-local/harness.db"
-tool_db = ".harness-local/tool-executions.db"
-control_db = ".harness-local/control.db"
-artifact_root = ".harness-local/artifacts"
+[model]
+name = "openai/gpt-4o-mini"
+credential = "env:OPENAI_API_KEY" # An environment variable, never the key itself.
 
-[[workspaces]]
-workspace_id = "project"
-root = "."
+[agent]
+system_prompt = "You are a personal assistant. Ask when a request is unclear."

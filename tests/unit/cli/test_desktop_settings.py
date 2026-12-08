@@ -55,6 +55,65 @@ def test_settings_round_trip_uses_vault_and_scopes_to_profile(tmp_path):
     assert load_settings(config, vault=vault).api_key is None
 
 
+def test_canonical_desktop_settings_write_toml_and_workspace_grants(tmp_path, monkeypatch):
+    import sqlite3
+
+    from src.desktop.settings import DesktopSettings, load_settings, save_settings
+
+    source = tmp_path / "config.toml"
+    source.write_text(
+        'schema_version = 1\n[model]\nname = "openai/old"\n'
+        'credential = "env:OPENAI_API_KEY"\n'
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
+    config = load_service_config(source)
+    root = tmp_path / "project"
+    root.mkdir()
+    original = load_settings(config)
+    assert original.model == "openai/old"
+    assert original.api_key == "environment-key"
+    updated = DesktopSettings(
+        "openai/new", None, original.api_key, (WorkspaceConfig("project", root),),
+        revision=original.revision,
+    )
+    save_settings(config, updated)
+    assert load_service_config(source).model == "openai/new"
+    assert load_settings(load_service_config(source)).workspaces == updated.workspaces
+    with sqlite3.connect(config.paths.control_db) as db:
+        assert not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='desktop_settings'"
+        ).fetchone()
+
+
+def test_canonical_desktop_menu_can_save_again_after_reopening(tmp_path, monkeypatch):
+    from src.cli.main import app
+    from src.desktop.launcher import DesktopSettingsRequested
+    from typer.testing import CliRunner
+
+    source = tmp_path / "config.toml"
+    source.write_text('schema_version = 1\n[model]\nname = "test/original"\n')
+    models = []
+    changes = iter(["test/first", "test/second"])
+
+    async def run(config, launcher):
+        models.append(config.model)
+        if len(models) < 3:
+            raise DesktopSettingsRequested
+        return True
+
+    def edit(settings, config, *, notice=None):
+        if notice:
+            return None
+        return replace(settings, model=next(changes))
+
+    monkeypatch.setattr("src.cli.main.run_desktop", run)
+    monkeypatch.setattr("src.cli.main.desktop_launcher", lambda: object())
+    monkeypatch.setattr("src.desktop.settings_dialog.edit_settings", edit)
+    result = CliRunner().invoke(app, ["--config", str(source), "desktop"])
+    assert result.exit_code == 0, result.exception
+    assert models == ["test/original", "test/first", "test/second"]
+
+
 @pytest.mark.parametrize(
     "endpoint, key",
     [
@@ -224,15 +283,19 @@ def test_first_run_without_toml_opens_setup_without_authorizing_current_folder(
     from typer.testing import CliRunner
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr("src.cli.main.desktop_launcher", lambda: object())
     configured = []
 
     def edit(settings, config, *, notice):
+        from src.desktop.settings_dialog import _form_settings
+
         assert settings.workspaces == ()
-        assert config.paths.control_db == tmp_path / ".harness-local" / "control.db"
+        assert config.paths.control_db == tmp_path / "data" / "harness" / "control.db"
         configured.append(notice)
-        return replace(settings, model="test/provider")
+        return _form_settings(settings, "test/provider", "", "", True, ())
 
     async def launch(config, _):
         assert config.model == "test/provider"
@@ -245,6 +308,7 @@ def test_first_run_without_toml_opens_setup_without_authorizing_current_folder(
     assert runner.invoke(app, ["desktop"]).exit_code == 0
     assert len(configured) == 1
     assert not (tmp_path / "harness.toml").exists()
+    assert (tmp_path / "config" / "harness" / "config.toml").exists()
 
 
 def test_copied_settings_database_cannot_reuse_or_delete_original_credential(tmp_path):
@@ -307,3 +371,52 @@ def test_saved_folder_inside_replaced_symlink_parent_requires_review(tmp_path):
     with pytest.raises(desktop.SettingsRepairNeeded) as error:
         desktop.load_settings(config)
     assert error.value.candidate.workspaces == ()
+
+
+def test_canonical_desktop_repair_for_missing_credential(tmp_path, monkeypatch):
+    from src.desktop import settings as desktop
+    from src.service.config import load_service_config
+
+    source = tmp_path / "config.toml"
+    source.write_text('schema_version = 1\n[model]\nname = "openai/test"\n'
+                      'credential = "env:MISSING_TEST_KEY"\n')
+    monkeypatch.delenv("MISSING_TEST_KEY", raising=False)
+    config = load_service_config(source)
+    with pytest.raises(desktop.SettingsRepairNeeded) as error:
+        desktop.load_settings(config)
+    candidate = error.value.candidate
+    assert candidate.credential_unavailable
+    assert candidate.api_key is None
+    repaired = replace(candidate, credential_unavailable=False)
+    desktop.save_settings(config, repaired)
+    assert load_service_config(source).credential_ref is None
+
+
+def test_canonical_desktop_keeps_key_when_endpoint_changes(tmp_path, monkeypatch):
+    from src.desktop import settings as desktop
+    from src.service import model_settings
+    from src.service.config import load_service_config
+
+    passwords = {}
+
+    class Store:
+        def set_password(self, service, account, key):
+            passwords[service, account] = key
+
+        def get_password(self, service, account):
+            return passwords.get((service, account))
+
+        def delete_password(self, service, account):
+            passwords.pop((service, account), None)
+
+    monkeypatch.setattr(model_settings, "_vault", Store)
+    monkeypatch.setenv("TEST_PROVIDER_KEY", "same-key")
+    source = tmp_path / "config.toml"
+    source.write_text('schema_version = 1\n[model]\nname = "openai/old"\n'
+                      'api_base = "https://old.example/v1"\n'
+                      'credential = "env:TEST_PROVIDER_KEY"\n')
+    config = load_service_config(source)
+    initial = desktop.load_settings(config)
+    desktop.save_settings(config, replace(initial, api_base="https://new.example/v1"))
+    assert load_service_config(source).credential_ref.startswith("keyring:")
+    assert desktop.load_settings(config).api_key == "same-key"

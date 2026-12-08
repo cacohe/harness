@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
+import sys
 import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from src.core.ids import ProfileId
 from src.core.tools.approval import validate_approval_binding
@@ -16,6 +19,26 @@ _PATH_DEFAULTS = {
     "control_db": "control.db",
     "artifact_root": "artifacts",
 }
+
+
+def default_config_path() -> Path:
+    if sys.platform == "win32":
+        root = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+    return root / "harness" / "config.toml"
+
+
+def default_data_root() -> Path:
+    if sys.platform == "win32":
+        root = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+    return root / "harness"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +96,13 @@ class LocalServiceConfig:
     workspaces: tuple[WorkspaceConfig, ...] = ()
     api_key: str | None = field(default=None, repr=False)
     api_base: str | None = None
+    credential_ref: str | None = None
+    config_path: Path | None = None
+    schema_version: int = 0
 
     def __post_init__(self) -> None:
+        if type(self.schema_version) is not int or self.schema_version not in (0, 1):
+            raise ValueError("Unsupported configuration schema version")
         if self.host != "127.0.0.1":
             raise ValueError("Service host must be 127.0.0.1")
         for name, value, upper in (
@@ -107,6 +135,41 @@ class LocalServiceConfig:
         roots = [_path_identity(workspace.root) for workspace in self.workspaces]
         if len(set(identifiers)) != len(identifiers) or len(set(roots)) != len(roots):
             raise ValueError("Duplicate workspace")
+        if self.credential_ref is not None:
+            if type(self.credential_ref) is not str:
+                raise ValueError("Invalid credential reference")
+            source, separator, identifier = self.credential_ref.partition(":")
+            if not separator or not identifier or source not in {"env", "keyring"}:
+                raise ValueError("Invalid credential reference")
+            if source == "env" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", identifier) is None:
+                raise ValueError("Invalid credential reference")
+            if source == "keyring" and re.fullmatch(
+                r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", identifier
+            ) is None:
+                raise ValueError("Invalid credential reference")
+        if self.api_base is not None:
+            if type(self.api_base) is not str or len(self.api_base) > 2048:
+                raise ValueError("Invalid API base URL")
+            try:
+                url = urlsplit(self.api_base)
+                port = url.port
+            except ValueError:
+                raise ValueError("Invalid API base URL") from None
+            if (
+                not url.hostname
+                or url.username is not None
+                or url.password is not None
+                or url.query
+                or url.fragment
+                or port == 0
+                or "\\" in self.api_base
+                or any(ord(char) <= 32 for char in self.api_base)
+                or not (
+                    url.scheme == "https"
+                    or url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+                )
+            ):
+                raise ValueError("Invalid API base URL")
 
 
 def default_desktop_config(directory: Path) -> LocalServiceConfig:
@@ -121,6 +184,8 @@ def load_service_config(path: Path) -> LocalServiceConfig:
     """Read a TOML configuration without creating directories or files."""
     with path.open("rb") as source:
         data = tomllib.load(source)
+    if "schema_version" in data:
+        return _load_structured_config(path, data)
     paths = data.pop("paths", {})
     raw_workspaces = data.pop("workspaces", [])
     if data.keys() - (LocalServiceConfig.__dataclass_fields__.keys() - {"api_key", "api_base"}):
@@ -137,7 +202,54 @@ def load_service_config(path: Path) -> LocalServiceConfig:
     if type(raw_workspaces) is not list:
         raise ValueError("Invalid workspaces")
     workspaces = tuple(_workspace(base, value) for value in raw_workspaces)
-    return LocalServiceConfig(paths=ServicePaths(**selected), workspaces=workspaces, **data)
+    return LocalServiceConfig(
+        paths=ServicePaths(**selected), workspaces=workspaces, config_path=path.absolute(), **data
+    )
+
+
+def _load_structured_config(path: Path, data: dict[str, object]) -> LocalServiceConfig:
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        raise ValueError("Unsupported configuration schema version")
+    if set(data) - {"schema_version", "profile_id", "data_root", "server", "model", "agent", "paths"}:
+        raise ValueError("Unknown configuration key")
+    model = data.get("model")
+    server = data.get("server", {})
+    agent = data.get("agent", {})
+    paths = data.get("paths", {})
+    if (
+        type(model) is not dict
+        or set(model) - {"name", "api_base", "credential"}
+        or "name" not in model
+        or type(server) is not dict
+        or set(server) - {"port", "max_request_bytes", "max_list_items", "event_poll_seconds"}
+        or type(agent) is not dict
+        or set(agent) - {"system_prompt"}
+        or type(paths) is not dict
+        or set(paths) - _PATH_DEFAULTS.keys()
+    ):
+        raise ValueError("Unknown or invalid configuration key")
+    base = path.absolute().parent
+    root = data.get("data_root", ".")
+    if type(root) is not str:
+        raise ValueError("Invalid data root")
+    data_directory = _data_path(base, str(Path(root).expanduser()), directory=True)
+    selected = {
+        name: _data_path(
+            data_directory, paths.get(name, default), directory=name == "artifact_root"
+        )
+        for name, default in _PATH_DEFAULTS.items()
+    }
+    values = {"model": model["name"], "paths": ServicePaths(**selected)}
+    if "api_base" in model:
+        values["api_base"] = model["api_base"]
+    if "credential" in model:
+        values["credential_ref"] = model["credential"]
+    for name in ("profile_id",):
+        if name in data:
+            values[name] = data[name]
+    values.update(server)
+    values.update(agent)
+    return LocalServiceConfig(config_path=path.absolute(), schema_version=1, **values)
 
 
 def _metadata(path: Path) -> os.stat_result | None:

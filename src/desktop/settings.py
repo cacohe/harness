@@ -1,7 +1,8 @@
-"""Desktop-only overrides. The control database contains opaque credential references."""
+"""Desktop settings and legacy override migration."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -69,6 +70,7 @@ class DesktopSettings:
     api_key: str | None = field(repr=False)
     workspaces: tuple[WorkspaceConfig, ...]
     credential_unavailable: bool = False
+    revision: str | None = None
 
     def _validate_provider(self) -> None:
         if self.credential_unavailable:
@@ -148,6 +150,53 @@ async def check_connection(settings: DesktopSettings) -> None:
 
 
 def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> DesktopSettings:
+    if config.schema_version == 1 and config.config_path is not None:
+        from src.service.configuration import read_configuration
+        from src.service.model_settings import CanonicalModelSettings, SettingsError
+
+        snapshot = read_configuration(config.config_path)
+        active = snapshot.config
+        folders: list[WorkspaceConfig] = []
+        notices: list[str] = []
+        try:
+            resolved, _ = CanonicalModelSettings(config.config_path).active_preferences()
+            key = resolved.key
+            if active.credential_ref and not key:
+                notices.append(
+                    "The configured credential is missing. Restore it, enter a replacement, or remove it."
+                )
+        except SettingsError:
+            key = None
+            notices.append(
+                "Unlock the credential store, enter a replacement, or remove the credential reference."
+            )
+        if config.paths.control_db.exists():
+            with closing(sqlite3.connect(config.paths.control_db)) as db:
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='workspace_grants'"
+                ).fetchone():
+                    rows = db.execute(
+                        "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=?",
+                        (config.profile_id,),
+                    ).fetchall()
+                    for identifier, root in rows:
+                        try:
+                            workspace = WorkspaceConfig(identifier, Path(root))
+                            _validate_folder(workspace)
+                            folders.append(workspace)
+                        except (OSError, ValueError):
+                            notices.append("A saved folder is unavailable. Review authorized folders.")
+        candidate = DesktopSettings(
+            active.model,
+            active.api_base,
+            key,
+            tuple(folders),
+            credential_unavailable=bool(active.credential_ref and key is None),
+            revision=snapshot.revision,
+        )
+        if notices:
+            raise SettingsRepairNeeded(candidate, " ".join(notices))
+        return candidate
     default = DesktopSettings(config.model, config.api_base, config.api_key, config.workspaces)
     path = config.paths.control_db
     if not path.exists():
@@ -199,6 +248,72 @@ def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> 
 def save_settings(
     config: LocalServiceConfig, settings: DesktopSettings, *, vault: Vault | None = None
 ) -> None:
+    if config.schema_version == 1 and config.config_path is not None:
+        from src.service.configuration import read_configuration
+        from src.service.control_store import SQLiteControlStore
+        from src.service.model_settings import CanonicalModelSettings, Endpoint, SettingsError
+
+        active = read_configuration(config.config_path).config
+        settings.apply(config)
+        if settings.revision is None:
+            raise RuntimeError("Reload settings before saving.")
+        model_settings = CanonicalModelSettings(config.config_path)
+        try:
+            prior_key = model_settings.active_preferences()[0].key
+        except SettingsError:
+            prior_key = None
+
+        async def replace_grants(grants: tuple[WorkspaceConfig, ...]) -> None:
+            config.paths.control_db.parent.mkdir(parents=True, exist_ok=True)
+            store = SQLiteControlStore(config.paths.control_db)
+            await store.open()
+            try:
+                await store.replace_workspace_grants(config.profile_id, grants)
+            finally:
+                await store.close()
+
+        def existing_grants() -> list[tuple[str, str]]:
+            if not config.paths.control_db.exists():
+                return []
+            with closing(sqlite3.connect(config.paths.control_db)) as db:
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='workspace_grants'"
+                ).fetchone() is None:
+                    return []
+                return db.execute(
+                    "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=?",
+                    (config.profile_id,),
+                ).fetchall()
+
+        def restore_grants(grants: list[tuple[str, str]]) -> None:
+            with closing(sqlite3.connect(config.paths.control_db)) as db, db:
+                db.execute("DELETE FROM workspace_grants WHERE profile_id=?", (config.profile_id,))
+                db.executemany(
+                    "INSERT INTO workspace_grants (profile_id, workspace_id, root) "
+                    "VALUES (?, ?, ?)",
+                    ((config.profile_id, identifier, root) for identifier, root in grants),
+                )
+
+        try:
+            old_grants = existing_grants()
+            asyncio.run(replace_grants(settings.workspaces))
+            try:
+                model_settings.save(
+                    Endpoint(settings.model, settings.api_base or ""),
+                    "" if (
+                        settings.api_key == prior_key
+                        and settings.model.partition("/")[0] == active.model.partition("/")[0]
+                        and settings.api_base == active.api_base
+                    ) else settings.api_key or "",
+                    settings.api_key is None and active.credential_ref is not None,
+                    settings.revision,
+                )
+            except BaseException:
+                restore_grants(old_grants)
+                raise
+        except (OSError, ValueError) as error:
+            raise RuntimeError(str(error)) from None
+        return
     settings.apply(config)
     path = config.paths.control_db
     path.parent.mkdir(parents=True, exist_ok=True)

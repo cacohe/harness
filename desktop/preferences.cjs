@@ -1,5 +1,56 @@
 const { randomUUID } = require("node:crypto");
-const { readFileSync, renameSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, readFileSync, renameSync, rmSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+function uiPreferences(directory) {
+  const filename = join(directory, "ui.json");
+  function read(path) {
+    try { return JSON.parse(readFileSync(path, "utf8")); }
+    catch { return null; }
+  }
+  function appearance(value) {
+    return {
+      mode: ["system", "light", "dark"].includes(value?.mode) ? value.mode : "system",
+      accent: ["blue", "violet", "green", "orange"].includes(value?.accent) ? value.accent : "blue",
+    };
+  }
+  function panels(value) {
+    return { sessions: value?.sessions === true, context: value?.context === true };
+  }
+  const legacyAppearance = join(directory, "appearance.json");
+  const legacyPanels = join(directory, "panels.json");
+  const saved = read(filename);
+  let values = existsSync(filename)
+    ? { appearance: appearance(saved?.appearance), panels: panels(saved?.panels) }
+    : { appearance: appearance(read(legacyAppearance)), panels: panels(read(legacyPanels)) };
+  function persist(next) {
+    const temporary = filename + "." + randomUUID();
+    try {
+      writeFileSync(temporary, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+      renameSync(temporary, filename);
+      values = next;
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  }
+  if (!existsSync(filename) && (existsSync(legacyAppearance) || existsSync(legacyPanels))) {
+    persist(values);
+  }
+  return {
+    getAppearance() { return { ...values.appearance }; },
+    setAppearance(mode, accent) {
+      if (!["system", "light", "dark"].includes(mode) ||
+          !["blue", "violet", "green", "orange"].includes(accent)) return false;
+      persist({ ...values, appearance: { mode, accent } });
+      return true;
+    },
+    getPanel(panel) { return Object.hasOwn(values.panels, panel) && values.panels[panel]; },
+    setPanel(panel, collapsed) {
+      if (!Object.hasOwn(values.panels, panel) || typeof collapsed !== "boolean") return;
+      persist({ ...values, panels: { ...values.panels, [panel]: collapsed } });
+    },
+  };
+}
 
 function panelPreferences(filename) {
   let saved;
@@ -58,4 +109,4 @@ function appearancePreferences(filename) {
   };
 }
 
-module.exports = { panelPreferences, appearancePreferences };
+module.exports = { panelPreferences, appearancePreferences, uiPreferences };

@@ -131,7 +131,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (4,)
+            assert db.execute("PRAGMA user_version").fetchone() == (6,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -175,7 +175,7 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
         assert await store.list_rules("default", limit=10) == ()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (4,)
+            assert db.execute("PRAGMA user_version").fetchone() == (6,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
             assert (

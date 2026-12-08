@@ -64,6 +64,7 @@ def _form_settings(
         api_key=credential,
         workspaces=workspaces,
         credential_unavailable=initial.credential_unavailable and not (credential or remove_key),
+        revision=initial.revision,
     )
 
 

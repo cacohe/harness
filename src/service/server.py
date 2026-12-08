@@ -31,13 +31,19 @@ async def local_server(
 
     from src.service.api import create_app
     from src.service.composition import create_local_service
-    from src.service.model_settings import DesktopModelSettings, settings_file
+    from src.service.model_settings import (
+        CanonicalModelSettings,
+        DesktopModelSettings,
+        settings_file,
+    )
 
     with _service_locks(config):
         token = tokens.load_or_create(config.profile_id)
         authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
         settings = (
-            DesktopModelSettings(
+            CanonicalModelSettings(config.config_path, binding_db=config.paths.control_db)
+            if config.schema_version == 1 and config.config_path is not None
+            else DesktopModelSettings(
                 settings_file(config.profile_id), config.model, config.api_key, config.api_base
             )
             if desktop

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from src.adapters.model.litellm import LiteLLMModelGateway
 from src.core.context.model import ModelRequest, ModelResponse
@@ -118,6 +120,7 @@ class ResolvedModel:
     key: str | None
     source: str
     inherit_endpoint: bool = False
+    credential_ref: str | None = None
 
     def gateway(self, limit: int) -> LiteLLMModelGateway:
         base = self.endpoint.api_base
@@ -211,7 +214,10 @@ class DesktopModelSettings:
             ),
         }
 
-    def save(self, endpoint: Endpoint, key: str, remove: bool) -> None:
+    def save(
+        self, endpoint: Endpoint, key: str, remove: bool, expected_revision: str | None = None
+    ) -> None:
+        del expected_revision
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         scope = self.scope(endpoint)
         with SingleInstanceLock(self.path.with_suffix(".lock")):
@@ -272,6 +278,179 @@ class DesktopModelSettings:
             return current
         resolved, _ = await asyncio.to_thread(self.active_preferences)
         return resolved
+
+
+class CanonicalModelSettings(DesktopModelSettings):
+    """Model settings shared by desktop and standalone service."""
+
+    def __init__(self, path: Path, *, binding_db: Path | None = None) -> None:
+        from src.service.config import load_service_config
+
+        config = load_service_config(path)
+        if config.schema_version != 1:
+            raise ValueError("Canonical model settings require a versioned TOML file")
+        super().__init__(path, config.model, project_base=config.api_base)
+        self._binding_db = binding_db
+
+    def current(self) -> tuple[Endpoint, str]:
+        from src.service.config import load_service_config
+
+        config = load_service_config(self.path)
+        return Endpoint(config.model, config.api_base or ""), "Configuration file"
+
+    def _saved_credential(self, reference: str | None, endpoint: Endpoint) -> tuple[str | None, str]:
+        if reference:
+            kind, _, identifier = reference.partition(":")
+            if kind == "env":
+                value = os.environ.get(identifier)
+                return value, "Environment" if value else "Environment variable missing"
+            try:
+                service, account = identifier.split("/", 1)
+                value = _vault().get_password(service, account)
+            except Exception:
+                raise SettingsError("Unlock the system credential store to use this model.") from None
+            return value, "System credential store" if value else "Saved credential missing"
+        defaults = _DEFAULTS.get(endpoint.provider)
+        value = os.environ.get(defaults[0]) if defaults and not endpoint.api_base else None
+        return value, "Environment" if value else "No saved key"
+
+    def resolve(self, endpoint: Endpoint, key: str = "", remove: bool = False) -> ResolvedModel:
+        from src.service.config import load_service_config
+
+        if key:
+            return ResolvedModel(endpoint, key, "Entered key")
+        config = load_service_config(self.path)
+        current = Endpoint(config.model, config.api_base or "")
+        reference = config.credential_ref if endpoint == current and not remove else None
+        value, source = self._saved_credential(reference, endpoint)
+        if reference is None and source == "Environment":
+            defaults = _DEFAULTS.get(endpoint.provider)
+            reference = f"env:{defaults[0]}" if defaults else None
+        return ResolvedModel(
+            endpoint, value, source, inherit_endpoint=not bool(endpoint.api_base),
+            credential_ref=reference,
+        )
+
+    def _bound_model(self, run_id: str) -> ResolvedModel | None:
+        if self._binding_db is None:
+            return None
+        with sqlite3.connect(self._binding_db, timeout=5.0) as db:
+            row = db.execute(
+                "SELECT model, api_base, credential_ref FROM run_model_bindings WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        # The canonical TOML accepts LiteLLM routes beyond the legacy desktop form.
+        endpoint = Endpoint(row[0], row[1])
+        reference = row[2]
+        key, source = self._saved_credential(reference, endpoint)
+        if reference and not key:
+            raise SettingsError(
+                "This run's credential is unavailable. Restore it or cancel the run."
+            )
+        return ResolvedModel(
+            endpoint, key, source, inherit_endpoint=not bool(endpoint.api_base),
+            credential_ref=reference,
+        )
+
+    def pin(self, run_id: str) -> None:
+        resolved = self._active.get()
+        if resolved is None:
+            return
+        if self._binding_db is not None:
+            if resolved.key and not resolved.credential_ref:
+                raise SettingsError("Save a credential reference before starting a run.")
+            with sqlite3.connect(self._binding_db, timeout=5.0) as db:
+                db.execute(
+                    "INSERT OR IGNORE INTO run_model_bindings "
+                    "(run_id, model, api_base, credential_ref) VALUES (?, ?, ?, ?)",
+                    (
+                        run_id, resolved.endpoint.model, resolved.endpoint.api_base,
+                        resolved.credential_ref,
+                    ),
+                )
+            pinned = self._bound_model(run_id)
+            if pinned is None:
+                raise SettingsError("Could not save this run's model settings.")
+            self._runs.setdefault(run_id, pinned)
+        else:
+            super().pin(run_id)
+
+    def release(self, run_id: str) -> None:
+        super().release(run_id)
+        if self._binding_db is not None:
+            with sqlite3.connect(self._binding_db, timeout=5.0) as db:
+                db.execute("DELETE FROM run_model_bindings WHERE run_id=?", (run_id,))
+
+    @asynccontextmanager
+    async def operation(self, run_id: str | None = None) -> AsyncIterator[None]:
+        if run_id is not None and run_id not in self._runs:
+            pinned = await asyncio.to_thread(self._bound_model, run_id)
+            if pinned is not None:
+                self._runs[run_id] = pinned
+        async with super().operation(run_id):
+            yield
+
+    def active_preferences(self) -> tuple[ResolvedModel, str]:
+        endpoint, source = self.current()
+        return self.resolve(endpoint), source
+
+    def view(self) -> dict[str, object]:
+        from src.service.configuration import read_configuration
+
+        snapshot = read_configuration(self.path)
+        resolved, source = self.active_preferences()
+        return {
+            **asdict(resolved.endpoint),
+            "source": source,
+            "credential": resolved.source,
+            "needs_key": bool(
+                resolved.endpoint.provider in _DEFAULTS
+                and not resolved.endpoint.api_base
+                and not resolved.key
+            ),
+            "revision": snapshot.revision,
+        }
+
+    def save(
+        self, endpoint: Endpoint, key: str, remove: bool, expected_revision: str | None = None
+    ) -> None:
+        from src.service.configuration import read_configuration, save_model_config
+
+        if expected_revision is None:
+            raise SettingsError("Reload model settings before saving.")
+        snapshot = read_configuration(self.path)
+        current = Endpoint(snapshot.config.model, snapshot.config.api_base or "")
+        reference = (
+            snapshot.config.credential_ref if endpoint.provider == current.provider
+            and endpoint.api_base == current.api_base else None
+        )
+        fresh: tuple[str, str] | None = None
+        if key:
+            fresh = ("agent-harness.model", uuid4().hex)
+            try:
+                _vault().set_password(*fresh, key)
+            except Exception:
+                raise SettingsError("Unlock the system credential store or use an environment key.") from None
+            reference = f"keyring:{fresh[0]}/{fresh[1]}"
+        elif remove:
+            reference = None
+        try:
+            save_model_config(
+                self.path,
+                model=endpoint.model,
+                api_base=endpoint.api_base,
+                credential_ref=reference,
+                expected_revision=expected_revision,
+            )
+        except BaseException:
+            if fresh:
+                try:
+                    _vault().delete_password(*fresh)
+                except Exception:
+                    pass
+            raise
 
 
 @dataclass(frozen=True)

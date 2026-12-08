@@ -81,6 +81,7 @@ class _ModelSettings(_Body):
     api_base: str = ""
     api_key: str = ""
     remove_key: bool = False
+    revision: str | None = None
 
 
 class _BrowserExchange(_Body):
@@ -246,14 +247,14 @@ def create_app(
         async def settings_error(_request: Request, error: SettingsError) -> JSONResponse:
             return _error(400, "model_settings", str(error))
 
-        async def candidate(request: Request) -> tuple[Endpoint, str, bool]:
+        async def candidate(request: Request) -> tuple[Endpoint, str, bool, str | None]:
             data = _ModelSettings.model_validate_json(
                 await _body(request, min(32768, max_request_bytes))
             )
             key = data.api_key.strip()
             if len(key.encode()) > 16384 or (data.remove_key and key):
                 raise SettingsError("Enter a new key or select Remove stored key.")
-            return Endpoint.parse(data.model, data.api_base), key, data.remove_key
+            return Endpoint.parse(data.model, data.api_base), key, data.remove_key, data.revision
 
         @routes.get("/model-settings")
         async def read_model_settings() -> JSONResponse:
@@ -266,6 +267,8 @@ def create_app(
             args = await candidate(request)
             try:
                 await asyncio.to_thread(settings.save, *args)
+            except ValueError as error:
+                raise SettingsError(str(error)) from None
             except (OSError, RuntimeError):
                 raise SettingsError(
                     "Could not write model preferences. Check file access and retry."
@@ -275,7 +278,7 @@ def create_app(
         @routes.post("/model-settings/test")
         async def test_model_settings(request: Request) -> Response:
             args = await candidate(request)
-            resolved = await asyncio.to_thread(settings.resolve, *args)
+            resolved = await asyncio.to_thread(settings.resolve, *args[:3])
             try:
                 await resolved.gateway(32).complete(
                     ModelRequest((ModelMessage(ModelRole.USER, "Reply OK."),))

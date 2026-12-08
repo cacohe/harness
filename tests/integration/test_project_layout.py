@@ -388,9 +388,9 @@ def test_local_agent_docs_cover_safe_workspaces_tools_and_permissions():
         (ROOT / "README.zh-CN.md").read_text(encoding="utf-8"),
     )
     for claim in (
-        "[[workspaces]]",
-        'workspace_id = "project"',
-        'root = "."',
+        "harness workspace add project",
+        "harness workspace remove project",
+        "harness config migrate --dry-run",
         "file_read",
         "directory_list",
         "workspace_search",

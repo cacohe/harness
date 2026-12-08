@@ -2,42 +2,42 @@
 
 桌面用户可直接按下文的[桌面预览版](#桌面预览版)启动，在窗口内设置模型凭据。
 
-独立服务和 CLI 需要 Windows、Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
+独立服务和 CLI 需要 Python 3.11+ 和 uv。在仓库目录运行以下命令。样例配置使用
 `openai/gpt-4o-mini`；先确认自己的账户可访问该模型，并在启动服务的同一个终端设置
-`OPENAI_API_KEY`。使用其他 LiteLLM 模型时，修改 `harness.toml` 中的 `model`，
-并提供相应供应商所需的凭据。
+`OPENAI_API_KEY`。使用其他 LiteLLM 模型时，修改 `[model].name`，并设置对应的
+`[model].credential` 引用。
 
 ```powershell
 uv sync --locked
 Copy-Item harness.example.toml harness.toml
 ```
 
-启动前先检查 `harness.toml` 的 `[[workspaces]]`，确认 `root` 只指向你愿意授权的目录。
-然后在同一终端运行：
+首次启动不会授权任何文件夹。先为需要的项目显式授权，然后在同一终端运行：
 
 ```powershell
 $env:OPENAI_API_KEY = "your-api-key"
+uv run --locked harness workspace add project C:\path\to\project
 uv run --locked harness doctor
 uv run --locked harness serve
 ```
 
-将示例值替换为自己的密钥。`harness.toml` 保存模型、端口、数据路径和可信工作区；
+将示例值替换为自己的密钥。`harness.toml` 保存模型、端口和数据路径；
+授权工作区保存在 `control.db`，可用 `harness workspace list` 查看、
+`harness workspace remove project` 撤销。服务运行期间修改授权后，需要重启服务才能
+更新工具目录。
 Harness 不会自动读取 `.env` 或 `.env.example`。`doctor` 检查配置格式、现有数据库状态、
 产物目录可写性和服务可达性；`model_configured: true` 仅表示配置了模型名称，
 不验证 API Key 或模型访问权限。首次启动前显示 `service_reachable: false` 是正常的；
 若产物目录尚未创建，`artifact_directory_writable: false` 也可能出现，目录将在 `serve`
 启动时创建。
 
-样例配置显式把当前项目目录设为可信工作区：
-
-```toml
-[[workspaces]]
-workspace_id = "project"
-root = "."
-```
-
 只配置你愿意让 Agent 读取和修改的项目目录；不要把用户主目录、磁盘根目录或凭据目录
-设为工作区。未配置 `[[workspaces]]` 时，本地文件和命令工具不会暴露给模型。
+设为工作区。未授权工作区时，本地文件和命令工具不会暴露给模型。
+
+`harness config show --origin` 显示生效值与来源，不显示密钥。旧版扁平
+`harness.toml` 仍可读取；迁移前先运行 `harness config migrate --dry-run` 检查模型和
+工作区来源，再运行 `harness config migrate`。迁移保留原数据库路径，备份旧 TOML 为
+`harness.toml.bak`，并把工作区导入 `control.db`。迁移后旧设置不再覆盖新设置。
 
 保持 `harness serve` 运行，在第二个终端打开同一仓库目录。按需要选择 Web UI 或 CLI；
 `harness chat` 会进入交互模式，使用 `/exit` 返回终端后再运行其他命令。
@@ -55,9 +55,9 @@ uv run --locked harness session resume SESSION_ID
 12 小时；显式退出、服务重启或凭据到期后，需要重新运行 `harness web`。CLI 不会打印包含
 grant 的启动 URL。
 
-CLI 使用 Windows 凭据管理器中同一 profile 的本地 API 令牌。服务仅绑定
+CLI 使用系统凭据库中同一 profile 的本地 API 令牌。服务仅绑定
 `127.0.0.1`。请勿通过反向代理或端口转发公开此服务。配置文件中的相对路径以
-配置文件所在目录为基准，默认样例把运行日志、工具记录、会话目录和产物放在
+配置文件所在目录为基准，默认样例把运行日志、工具记录、控制数据和产物放在
 `.harness-local/`。模型可接收提交的文本及该会话的相关历史。
 
 交互中使用 `/exit` 离开。Ctrl+C 停止 CLI 等待，已被服务接受的运行可通过
@@ -134,9 +134,16 @@ npm --prefix desktop exec -- install-electron
 2. 点击 **Test connection**，向所选模型发送一条简短消息。这会使用供应商额度。验证成功后，点击 **Add folder…**，选择项目并核对授权路径。可以添加多个目录，也可以留空，只使用对话。
 3. 点击 **Save** 启动工作台。窗口顶部显示实际生效的模型和授权目录。工作台内再次打开设置会重新启动本地服务，请先处理运行中的任务并保存需要保留的草稿。
 
-桌面启动会读取仓库根目录已有的 `harness.toml`。首次启动时若没有这个文件，会在 `.harness-local/` 下使用默认数据路径，工作区列表初始为空。可用 `harness --config PATH desktop` 显式指定基础配置。
+桌面启动会读取当前目录已有的 `harness.toml`。如果没有，会使用用户配置目录中的
+`harness/config.toml`（Windows 为 `%APPDATA%`，macOS 为 `~/Library/Application Support`，
+Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`）；首次启动会创建该文件，数据默认放在
+对应的用户数据目录。工作区初始为空。可用 `harness --config PATH desktop` 显式指定
+已有配置文件。
 
-原生设置按 profile 保存到控制数据库，优先于 TOML 中的模型和工作区。桌面工作台内的 **Model settings** 可以覆盖模型与供应商地址，并把密钥保存到系统凭据库。若两处都设置了模型，以工作台内的设置为准；项目目录始终以原生设置为准。独立的 `harness serve` 继续使用 TOML 和服务进程环境。
+新版配置中，原生设置和工作台内的 **Model settings** 都写入同一个 TOML 模型配置；
+密钥只保存在系统凭据库，TOML 只记录引用。工作区授权保存在 `control.db`。
+独立的 `harness serve` 读取同一配置。旧版扁平 TOML 保持兼容；按上文命令迁移后才
+启用共享设置。桌面外观和面板状态保存在 Electron 的 `ui.json`。
 
 ### 使用和恢复
 

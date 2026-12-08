@@ -7,6 +7,7 @@ type Preferences = {
   source: string;
   credential: string;
   needs_key: boolean;
+  revision?: string;
 };
 
 export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?: () => void }) {
@@ -19,12 +20,17 @@ export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
 
   useEffect(() => {
     let active = true;
     client.request<Preferences>("GET", "/v1/model-settings").then(
       (value) => { if (active) setSaved(value); },
-      () => { if (active) setLoadError(true); },
+      (error) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 404) setUnsupported(true);
+        else setLoadError(true);
+      },
     );
     return () => { active = false; };
   }, [client]);
@@ -60,7 +66,7 @@ export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?
     try {
       await client.request(test ? "POST" : "PUT", test ? "/v1/model-settings/test" : "/v1/model-settings", {
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, api_base: base, api_key: key, remove_key: remove }),
+        body: JSON.stringify({ model, api_base: base, api_key: key, remove_key: remove, revision: saved?.revision }),
       });
       if (test) {
         setMessage("Connection successful. The model replied.");
@@ -80,6 +86,7 @@ export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?
     }
   }
 
+  if (unsupported) return null;
   return <>
     <button type="button" disabled={!saved && !loadError} onClick={open}>
       {saved?.needs_key ? "Configure model API key" : "Model settings"}

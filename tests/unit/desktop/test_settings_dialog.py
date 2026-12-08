@@ -117,12 +117,15 @@ def test_native_form_masks_keys_and_saves_tested_model_and_authorized_folder(
 
 
 def test_unavailable_credential_requires_explicit_replacement_or_removal():
-    initial = DesktopSettings("openai/old", None, None, (), credential_unavailable=True)
+    initial = DesktopSettings(
+        "openai/old", None, None, (), credential_unavailable=True, revision="source-revision"
+    )
 
     def edit(key="", remove=False):
         return _form_settings(initial, "openai/new", "https://changed.example/v1", key, remove, ())
 
     assert edit().credential_unavailable
+    assert edit().revision == "source-revision"
     assert not edit(remove=True).credential_unavailable
     replacement = edit(key="replacement")
     assert replacement.api_key == "replacement" and not replacement.credential_unavailable
