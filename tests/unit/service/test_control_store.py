@@ -131,7 +131,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (6,)
+            assert db.execute("PRAGMA user_version").fetchone() == (7,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -175,7 +175,7 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
         assert await store.list_rules("default", limit=10) == ()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (6,)
+            assert db.execute("PRAGMA user_version").fetchone() == (7,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
             assert (
@@ -183,6 +183,35 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
                     "SELECT revoked_at FROM permission_rules WHERE rule_id = 'legacy-command'"
                 ).fetchone()[0]
                 is not None
+            )
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_v6_without_losing_run_bindings(tmp_path):
+    from src.service.control_store import SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "INSERT INTO run_model_bindings (run_id, model, api_base, credential_ref) "
+                "VALUES ('active-run', 'openai/old', '', 'env:OLD_KEY')"
+            )
+            db.execute("DROP TABLE pending_keyring_deletions")
+            db.execute("PRAGMA user_version = 6")
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (7,)
+            assert db.execute(
+                "SELECT model, credential_ref FROM run_model_bindings WHERE run_id='active-run'"
+            ).fetchone() == ("openai/old", "env:OLD_KEY")
+            assert (
+                db.execute("SELECT credential_ref FROM pending_keyring_deletions").fetchall() == []
             )
 
     asyncio.run(scenario())

@@ -10,12 +10,13 @@ import re
 import sqlite3
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, closing
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from importlib import import_module
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -283,7 +284,9 @@ class DesktopModelSettings:
 class CanonicalModelSettings(DesktopModelSettings):
     """Model settings shared by desktop and standalone service."""
 
-    def __init__(self, path: Path, *, binding_db: Path | None = None) -> None:
+    def __init__(
+        self, path: Path, *, binding_db: Path | None = None, service_owner: bool = False
+    ) -> None:
         from src.service.config import load_service_config
 
         config = load_service_config(path)
@@ -291,6 +294,92 @@ class CanonicalModelSettings(DesktopModelSettings):
             raise ValueError("Canonical model settings require a versioned TOML file")
         super().__init__(path, config.model, project_base=config.api_base)
         self._binding_db = binding_db
+        self._service_owner = service_owner
+        self._retired_credentials: set[str] = set()
+        self._operation_lock = Lock()
+        self._operation_count = 0
+
+    @staticmethod
+    def _owned_credential(reference: str | None) -> bool:
+        return bool(
+            reference and re.fullmatch(r"keyring:agent-harness\.model/[0-9a-f]{32}", reference)
+        )
+
+    def _retire_credential(self, reference: str) -> None:
+        if self._binding_db is None:
+            self._retired_credentials.add(reference)
+            return
+        try:
+            with closing(sqlite3.connect(self._binding_db, timeout=5.0)) as db, db:
+                db.execute(
+                    "INSERT OR IGNORE INTO pending_keyring_deletions (credential_ref) VALUES (?)",
+                    (reference,),
+                )
+        except sqlite3.Error:
+            raise SettingsError("Could not record the old credential for cleanup.") from None
+
+    def cleanup_retired_credentials(self) -> None:
+        from src.service.config import load_service_config
+
+        with self._operation_lock:
+            if self._operation_count:
+                return
+            try:
+                with ExitStack() as locks:
+                    if self._binding_db is not None and not self._service_owner:
+                        locks.enter_context(
+                            SingleInstanceLock(
+                                self._binding_db.with_suffix(
+                                    self._binding_db.suffix + ".service.lock"
+                                )
+                            )
+                        )
+                    locks.enter_context(
+                        SingleInstanceLock(self.path.with_name(f".{self.path.name}.lock"))
+                    )
+                    current = load_service_config(self.path).credential_ref
+                    if self._binding_db is None:
+                        for reference in tuple(self._retired_credentials):
+                            if reference == current:
+                                continue
+                            if any(run.credential_ref == reference for run in self._runs.values()):
+                                continue
+                            service, account = reference.removeprefix("keyring:").split("/", 1)
+                            try:
+                                vault = _vault()
+                                if vault.get_password(service, account) is not None:
+                                    vault.delete_password(service, account)
+                            except Exception:
+                                continue
+                            self._retired_credentials.discard(reference)
+                        return
+                    with closing(sqlite3.connect(self._binding_db, timeout=5.0)) as db, db:
+                        db.execute("BEGIN IMMEDIATE")
+                        references = db.execute(
+                            "SELECT credential_ref FROM pending_keyring_deletions"
+                        ).fetchall()
+                        for (reference,) in references:
+                            if reference == current or not self._owned_credential(reference):
+                                continue
+                            if db.execute(
+                                "SELECT 1 FROM run_model_bindings WHERE credential_ref=? LIMIT 1",
+                                (reference,),
+                            ).fetchone():
+                                continue
+                            service, account = reference.removeprefix("keyring:").split("/", 1)
+                            try:
+                                vault = _vault()
+                                if vault.get_password(service, account) is not None:
+                                    vault.delete_password(service, account)
+                            except Exception:
+                                continue
+                            db.execute(
+                                "DELETE FROM pending_keyring_deletions WHERE credential_ref=?",
+                                (reference,),
+                            )
+            except (OSError, ValueError, RuntimeError, sqlite3.Error):
+                # The queue is durable; retry after the lock, file, DB, or vault recovers.
+                return
 
     def current(self) -> tuple[Endpoint, str]:
         from src.service.config import load_service_config
@@ -394,15 +483,23 @@ class CanonicalModelSettings(DesktopModelSettings):
         if self._binding_db is not None:
             with sqlite3.connect(self._binding_db, timeout=5.0) as db:
                 db.execute("DELETE FROM run_model_bindings WHERE run_id=?", (run_id,))
+        self.cleanup_retired_credentials()
 
     @asynccontextmanager
     async def operation(self, run_id: str | None = None) -> AsyncIterator[None]:
-        if run_id is not None and run_id not in self._runs:
-            pinned = await asyncio.to_thread(self._bound_model, run_id)
-            if pinned is not None:
-                self._runs[run_id] = pinned
-        async with super().operation(run_id):
-            yield
+        with self._operation_lock:
+            self._operation_count += 1
+        try:
+            if run_id is not None and run_id not in self._runs:
+                pinned = await asyncio.to_thread(self._bound_model, run_id)
+                if pinned is not None:
+                    self._runs[run_id] = pinned
+            async with super().operation(run_id):
+                yield
+        finally:
+            with self._operation_lock:
+                self._operation_count -= 1
+            await asyncio.to_thread(self.cleanup_retired_credentials)
 
     def active_preferences(self) -> tuple[ResolvedModel, str]:
         endpoint, source = self.current()
@@ -452,6 +549,10 @@ class CanonicalModelSettings(DesktopModelSettings):
         elif remove:
             reference = None
         try:
+            previous = snapshot.config.credential_ref
+            if previous != reference and self._owned_credential(previous):
+                assert previous is not None
+                self._retire_credential(previous)
             save_model_config(
                 self.path,
                 model=endpoint.model,
@@ -466,6 +567,7 @@ class CanonicalModelSettings(DesktopModelSettings):
                 except Exception:
                     pass
             raise
+        self.cleanup_retired_credentials()
 
 
 @dataclass(frozen=True)

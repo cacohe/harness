@@ -259,7 +259,9 @@ def save_settings(
         settings.apply(config)
         if settings.revision is None:
             raise RuntimeError("Reload settings before saving.")
-        model_settings = CanonicalModelSettings(config.config_path)
+        model_settings = CanonicalModelSettings(
+            config.config_path, binding_db=config.paths.control_db
+        )
         try:
             prior_key = model_settings.active_preferences()[0].key
         except SettingsError:

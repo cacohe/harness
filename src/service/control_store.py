@@ -159,7 +159,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4, 5, 6):
+            elif version not in (1, 2, 3, 4, 5, 6, 7):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -171,6 +171,8 @@ class SQLiteControlStore:
                 db.executescript(_WORKSPACE_SCHEMA)
             if version < 6:
                 db.executescript(_MODEL_BINDING_SCHEMA)
+            if version < 7:
+                db.executescript(_PENDING_KEYRING_SCHEMA)
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
@@ -179,6 +181,7 @@ class SQLiteControlStore:
             db.execute(
                 "SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0"
             )
+            db.execute("SELECT credential_ref FROM pending_keyring_deletions LIMIT 0")
 
         async with self._lock:
             if not self._opened:
@@ -846,5 +849,14 @@ CREATE TABLE IF NOT EXISTS run_model_bindings (
     credential_ref TEXT
 ) STRICT;
 PRAGMA user_version = 6;
+COMMIT;
+"""
+
+_PENDING_KEYRING_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS pending_keyring_deletions (
+    credential_ref TEXT PRIMARY KEY
+) STRICT;
+PRAGMA user_version = 7;
 COMMIT;
 """

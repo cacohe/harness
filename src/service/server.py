@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING
@@ -41,7 +42,9 @@ async def local_server(
         token = tokens.load_or_create(config.profile_id)
         authenticator = LocalAuthenticator(token, port=config.port, profile_id=config.profile_id)
         settings = (
-            CanonicalModelSettings(config.config_path, binding_db=config.paths.control_db)
+            CanonicalModelSettings(
+                config.config_path, binding_db=config.paths.control_db, service_owner=True
+            )
             if config.schema_version == 1 and config.config_path is not None
             else DesktopModelSettings(
                 settings_file(config.profile_id), config.model, config.api_key, config.api_base
@@ -51,6 +54,8 @@ async def local_server(
         )
         service = await create_local_service(config, model_settings=settings)
         try:
+            if isinstance(settings, CanonicalModelSettings):
+                await asyncio.to_thread(settings.cleanup_retired_credentials)
             server = uvicorn.Server(
                 uvicorn.Config(
                     create_app(
