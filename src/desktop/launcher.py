@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
@@ -48,16 +49,36 @@ _WINDOW_ENV = frozenset(
 )
 
 
+def installed_electron_executable(backend_executable: Path) -> Path:
+    backend = backend_executable.absolute()
+    if (
+        backend.name != "HarnessBackend.exe"
+        or backend.parent.name != "backend"
+        or backend.parent.parent.name != "resources"
+        or backend.is_symlink()
+    ):
+        raise RuntimeError("Invalid installed desktop shell layout")
+    binary = backend.parent.parent.parent / "Harness.exe"
+    if binary.is_symlink() or not binary.is_file():
+        raise RuntimeError("Install the desktop shell before launching")
+    return binary
+
+
 def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> DesktopLauncher:
-    package = root / "desktop"
-    electron = package / "node_modules" / "electron"
-    try:
-        distribution = (electron / "dist").resolve()
-        binary = (distribution / (electron / "path.txt").read_text().strip()).resolve()
-        if not binary.is_relative_to(distribution) or not binary.is_file():
-            raise ValueError("Invalid Electron executable")
-    except (OSError, ValueError):
-        raise RuntimeError("Install the desktop shell before launching") from None
+    if getattr(sys, "frozen", False):
+        binary = installed_electron_executable(Path(sys.executable))
+        arguments: tuple[Path, ...] = ()
+    else:
+        package = root / "desktop"
+        electron = package / "node_modules" / "electron"
+        try:
+            distribution = (electron / "dist").resolve()
+            binary = (distribution / (electron / "path.txt").read_text().strip()).resolve()
+            if not binary.is_relative_to(distribution) or not binary.is_file():
+                raise ValueError("Invalid Electron executable")
+        except (OSError, ValueError):
+            raise RuntimeError("Install the desktop shell before launching") from None
+        arguments = (package.resolve(),)
 
     async def launch(url: str) -> None:
         environment = {
@@ -65,7 +86,7 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
         }
         process = await asyncio.create_subprocess_exec(
             binary,
-            package.resolve(),
+            *arguments,
             env=environment,
             stdin=asyncio.subprocess.PIPE,
         )

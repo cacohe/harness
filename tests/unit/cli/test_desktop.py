@@ -85,6 +85,41 @@ def test_real_child_receives_grant_on_stdin_without_provider_credentials(tmp_pat
     asyncio.run(launch("local-grant"))
 
 
+def test_frozen_launcher_starts_installed_shell_without_source_argument(tmp_path, monkeypatch):
+    import sys
+
+    from src.desktop.launcher import desktop_launcher
+
+    install = tmp_path / "Harness"
+    backend = install / "resources" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "HarnessBackend.exe").touch()
+    if sys.platform == "win32":
+        pytest.skip("Windows executable fixture is checked in the installer workflow")
+    shell = install / "Harness.exe"
+    shell.write_text(
+        '#!/bin/sh\ntest "$#" -eq 0 || exit 9\nread grant\ntest "$grant" = local-grant\n'
+    )
+    shell.chmod(0o700)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(backend / "HarnessBackend.exe"))
+    asyncio.run(desktop_launcher()("local-grant"))
+
+
+def test_frozen_launcher_rejects_missing_installed_shell(tmp_path, monkeypatch):
+    import sys
+
+    from src.desktop.launcher import desktop_launcher
+
+    backend = tmp_path / "Harness" / "resources" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "HarnessBackend.exe").touch()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(backend / "HarnessBackend.exe"))
+    with pytest.raises(RuntimeError, match="desktop shell"):
+        desktop_launcher()
+
+
 def test_real_child_nonzero_exit_is_reported(tmp_path):
     launch = _process_launcher(tmp_path, "raise SystemExit(7)\n")
     with pytest.raises(RuntimeError, match="exited unsuccessfully"):

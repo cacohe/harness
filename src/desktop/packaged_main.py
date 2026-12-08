@@ -1,0 +1,65 @@
+"""Entry point for the frozen Windows desktop backend."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from src.desktop.launcher import installed_electron_executable
+from src.service.config import default_config_path
+
+
+def run_cli(args: list[str]) -> None:
+    from src.cli.main import app
+
+    app(args=args, prog_name="Harness", standalone_mode=False)
+
+
+def show_startup_error(message: str) -> None:
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "Harness", 0x10)
+    else:
+        print(message, file=sys.stderr)
+
+
+def _self_test() -> None:
+    import tkinter  # noqa: F401
+
+    import litellm  # noqa: F401
+
+    if sys.platform == "win32":
+        import keyring.backends.Windows  # noqa: F401
+
+    from src.desktop.ui import _manifest, _safe_file
+
+    root = Path(__file__).resolve().parent / "ui_dist"
+    _safe_file(root, "index.html")
+    _manifest(root)
+    if getattr(sys, "frozen", False):
+        installed_electron_executable(Path(sys.executable))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        if args == ["--self-test"]:
+            _self_test()
+            return 0
+        if args:
+            raise ValueError("Unsupported desktop launch argument")
+        from src.service.configuration import create_default_configuration
+
+        config = default_config_path()
+        if not config.exists():
+            create_default_configuration(config)
+        run_cli(["--config", str(config), "desktop"])
+        return 0
+    except Exception:
+        show_startup_error("Harness could not start. Check the installation and local settings.")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
