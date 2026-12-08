@@ -101,6 +101,54 @@ def test_gateway_rejects_hardlink_added_after_initialization(tmp_path: Path) -> 
         gateway._create_arguments("container", DockerInvocation("echo ok"))
 
 
+def test_gateway_rejects_hardlink_to_protected_symlink_target(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "config.toml"
+    protected.write_text("private")
+    link = tmp_path / "current-config.toml"
+    try:
+        link.symlink_to(protected)
+        os.link(protected, workspace / "alias.toml")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(link,))
+
+
+def test_gateway_rejects_hardlink_beneath_protected_symlink_directory(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "data"
+    protected.mkdir()
+    secret = protected / "secret.txt"
+    secret.write_text("private")
+    link = tmp_path / "current-data"
+    try:
+        link.symlink_to(protected, target_is_directory=True)
+        os.link(secret, workspace / "alias.txt")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(link,))
+
+
+def test_gateway_rejects_hardlink_to_symlink_in_protected_directory(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "data"
+    protected.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private")
+    try:
+        (protected / "current-secret.txt").symlink_to(secret)
+        os.link(secret, workspace / "alias.txt")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(protected,))
+
+
 def test_gateway_allows_hardlinks_unrelated_to_service_data(tmp_path: Path) -> None:
     workspace = tmp_path / "project"
     workspace.mkdir()

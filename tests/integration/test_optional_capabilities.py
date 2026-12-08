@@ -314,6 +314,35 @@ def test_service_rejects_docker_mount_with_hardlink_to_config(tmp_path):
     asyncio.run(scenario())
 
 
+def test_service_rejects_docker_mount_with_hardlink_to_symlinked_config(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config_target = tmp_path / "config-target.toml"
+    config_target.write_text("private")
+    config_link = tmp_path / "config.toml"
+    try:
+        config_link.symlink_to(config_target)
+        os.link(config_target, workspace / "config-alias.toml")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    config = replace(
+        _config(
+            tmp_path,
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+            docker=DockerConfig(
+                "project", Path(sys.executable), "example.com/tool@sha256:" + "a" * 64
+            ),
+        ),
+        config_path=config_link,
+    )
+
+    async def scenario():
+        with pytest.raises(ValueError, match="Docker workspace"):
+            await create_local_service(config)
+
+    asyncio.run(scenario())
+
+
 def test_mcp_connection_closes_when_tool_names_collide(tmp_path):
     client = MCPClient("file_read")
     first = tmp_path / "project"

@@ -350,20 +350,28 @@ def _reparse(metadata: os.stat_result) -> bool:
 
 def _protected_file_identities(paths: tuple[Path, ...]) -> set[tuple[int, int]]:
     identities: set[tuple[int, int]] = set()
-    pending: list[tuple[Path, int]] = []
+    pending: list[tuple[Path, int, os.stat_result]] = []
+    visited_directories: set[tuple[int, int]] = set()
     count = 0
     try:
         for path in paths:
             try:
-                metadata = path.lstat()
+                path.lstat()
             except FileNotFoundError:
                 continue
+            # Follow protected symlinks and reparse points so a workspace hard
+            # link to their target is compared against the target's identity.
+            metadata = path.stat()
             if stat.S_ISREG(metadata.st_mode):
                 identities.add((metadata.st_dev, metadata.st_ino))
             elif stat.S_ISDIR(metadata.st_mode):
-                pending.append((path, 0))
+                pending.append((path, 0, metadata))
         while pending:
-            directory, depth = pending.pop()
+            directory, depth, metadata = pending.pop()
+            directory_identity = (metadata.st_dev, metadata.st_ino)
+            if directory_identity in visited_directories:
+                continue
+            visited_directories.add(directory_identity)
             if depth > _MAX_MOUNT_DEPTH:
                 raise ValueError("Docker protected data exceeds inspection limits")
             with os.scandir(directory) as children:
@@ -371,11 +379,11 @@ def _protected_file_identities(paths: tuple[Path, ...]) -> set[tuple[int, int]]:
                     count += 1
                     if count > _MAX_MOUNT_ENTRIES:
                         raise ValueError("Docker protected data exceeds inspection limits")
-                    metadata = os.stat(child.path, follow_symlinks=False)
+                    metadata = os.stat(child.path)
                     if stat.S_ISREG(metadata.st_mode):
                         identities.add((metadata.st_dev, metadata.st_ino))
-                    elif stat.S_ISDIR(metadata.st_mode) and not _reparse(metadata):
-                        pending.append((Path(child.path), depth + 1))
+                    elif stat.S_ISDIR(metadata.st_mode):
+                        pending.append((Path(child.path), depth + 1, metadata))
     except OSError:
         raise ValueError("Docker protected data cannot be inspected") from None
     return identities
