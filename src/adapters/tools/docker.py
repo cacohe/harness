@@ -327,7 +327,8 @@ def _validate_mount_tree(root: Path, protected_paths: tuple[Path, ...]) -> None:
                     count += 1
                     if count > _MAX_MOUNT_ENTRIES:
                         raise ValueError("Docker workspace exceeds mount inspection limits")
-                    metadata = child.stat(follow_symlinks=False)
+                    # DirEntry.stat omits file identity fields on Windows.
+                    metadata = os.stat(child.path, follow_symlinks=False)
                     if _reparse(metadata):
                         raise ValueError("Docker workspace contains a reparse point")
                     if stat.S_ISLNK(metadata.st_mode):
@@ -370,7 +371,7 @@ def _protected_file_identities(paths: tuple[Path, ...]) -> set[tuple[int, int]]:
                     count += 1
                     if count > _MAX_MOUNT_ENTRIES:
                         raise ValueError("Docker protected data exceeds inspection limits")
-                    metadata = child.stat(follow_symlinks=False)
+                    metadata = os.stat(child.path, follow_symlinks=False)
                     if stat.S_ISREG(metadata.st_mode):
                         identities.add((metadata.st_dev, metadata.st_ino))
                     elif stat.S_ISDIR(metadata.st_mode) and not _reparse(metadata):

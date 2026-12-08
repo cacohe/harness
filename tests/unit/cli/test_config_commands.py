@@ -146,6 +146,8 @@ def test_first_desktop_launch_creates_shared_user_config(tmp_path, monkeypatch):
     data_home = tmp_path / "data-home"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
+    monkeypatch.setenv("APPDATA", str(config_home))
+    monkeypatch.setenv("LOCALAPPDATA", str(data_home))
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
     monkeypatch.chdir(tmp_path)
     observed = []
