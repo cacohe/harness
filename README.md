@@ -19,7 +19,7 @@ The project is in the `0.x` stage. It exposes only the current architecture and 
 uv sync --locked
 ```
 
-Core does not choose a model, database, or working directory, and Harness does not load `.env` files automatically. Library callers may load `.env` themselves and explicitly construct adapters and `ApplicationConfig`. The local service reads model and storage settings from `harness.toml`; its model provider reads the corresponding credential from the service process environment. See the [local agent guide](docs/local-agent.md).
+Core does not choose a model, database, or working directory, and Harness does not load `.env` files automatically. Library callers may load `.env` themselves and explicitly construct adapters and `ApplicationConfig`. The local service uses a versioned user `config.toml` by default when there is no local `harness.toml`. It resolves provider credentials from an explicit environment or system credential-store reference. Workspace grants live in `control.db`. See the [local agent guide](docs/local-agent.md).
 
 ## Async API and Explicit Composition
 

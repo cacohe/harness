@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import tomllib
 import webbrowser
 from contextlib import closing, contextmanager
 from hashlib import sha256
@@ -23,7 +24,12 @@ from src.service.auth import (
     AuthenticationError,
     KeyringTokenStore,
 )
-from src.service.config import LocalServiceConfig, default_desktop_config, load_service_config
+from src.service.config import (
+    LocalServiceConfig,
+    WorkspaceConfig,
+    default_config_path,
+    load_service_config,
+)
 from src.service.server import serve_local
 
 app = typer.Typer(no_args_is_help=True)
@@ -37,6 +43,10 @@ permissions = typer.Typer(no_args_is_help=True)
 app.add_typer(permissions, name="permission")
 audit = typer.Typer(no_args_is_help=True)
 app.add_typer(audit, name="audit")
+configuration = typer.Typer(no_args_is_help=True)
+app.add_typer(configuration, name="config")
+workspaces = typer.Typer(no_args_is_help=True)
+app.add_typer(workspaces, name="workspace")
 console = Console(highlight=False)
 error_console = Console(stderr=True, highlight=False)
 _CONFIG = Path("harness.toml")
@@ -48,7 +58,11 @@ def options(
     config: Annotated[Path, typer.Option(help="Local Harness TOML file.")] = _CONFIG,
     json_output: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
 ) -> None:
-    ctx.obj = (config, json_output)
+    source = ctx.get_parameter_source("config")
+    default_selected = source is not None and source.name == "DEFAULT"
+    if default_selected and not config.exists():
+        config = default_config_path()
+    ctx.obj = (config, json_output, default_selected)
 
 
 def _config(ctx: typer.Context) -> LocalServiceConfig:
@@ -60,6 +74,184 @@ def _show(ctx: typer.Context, value: object) -> None:
         typer.echo(json.dumps(value, ensure_ascii=True))
     else:
         console.print(value, markup=False)
+
+
+@configuration.command("show")
+def show_configuration(
+    ctx: typer.Context,
+    origin: Annotated[bool, typer.Option("--origin", help="Show each value's source.")] = False,
+) -> None:
+    """Show the effective local configuration without exposing credentials."""
+    with _command_errors():
+        config = _config(ctx)
+        source = str(ctx.obj[0].absolute())
+        saved_workspaces = config.workspaces
+        data_root = config.paths.run_db.parent
+        sources = {
+            name: source
+            for name in (
+                "schema_version",
+                "profile_id",
+                "model",
+                "api_base",
+                "credential",
+                "host",
+                "port",
+                "max_request_bytes",
+                "max_list_items",
+                "event_poll_seconds",
+                "system_prompt",
+                "data_root",
+                "run_db",
+                "tool_db",
+                "control_db",
+                "artifact_root",
+                "workspaces",
+            )
+        }
+        if config.schema_version == 1:
+            from src.service.migration import _saved_grants
+
+            saved_workspaces = _saved_grants(config)
+            with ctx.obj[0].open("rb") as input_file:
+                document = tomllib.load(input_file)
+            data_root = (
+                ctx.obj[0].absolute().parent / Path(document.get("data_root", ".")).expanduser()
+            ).resolve()
+            model = document.get("model", {})
+            server = document.get("server", {})
+            agent = document.get("agent", {})
+            paths = document.get("paths", {})
+            for name, present in (
+                ("profile_id", "profile_id" in document),
+                ("api_base", "api_base" in model),
+                ("credential", "credential" in model),
+                ("port", "port" in server),
+                ("max_request_bytes", "max_request_bytes" in server),
+                ("max_list_items", "max_list_items" in server),
+                ("event_poll_seconds", "event_poll_seconds" in server),
+                ("system_prompt", "system_prompt" in agent),
+                ("data_root", "data_root" in document),
+                *(
+                    (name, name in paths)
+                    for name in ("run_db", "tool_db", "control_db", "artifact_root")
+                ),
+            ):
+                if not present:
+                    sources[name] = "built-in default"
+            sources["host"] = "built-in default"
+            sources["workspaces"] = str(config.paths.control_db)
+        values: dict[str, object] = {
+            "schema_version": config.schema_version,
+            "profile_id": config.profile_id,
+            "model": config.model,
+            "api_base": config.api_base,
+            "credential": config.credential_ref,
+            "host": config.host,
+            "port": config.port,
+            "max_request_bytes": config.max_request_bytes,
+            "max_list_items": config.max_list_items,
+            "event_poll_seconds": config.event_poll_seconds,
+            "system_prompt": config.system_prompt,
+            "data_root": str(data_root),
+            "run_db": str(config.paths.run_db),
+            "tool_db": str(config.paths.tool_db),
+            "control_db": str(config.paths.control_db),
+            "artifact_root": str(config.paths.artifact_root),
+            "workspaces": [
+                {"workspace_id": item.workspace_id, "root": str(item.root)}
+                for item in saved_workspaces
+            ],
+        }
+        if origin:
+            values = {
+                name: {"value": value, "origin": sources[name]} for name, value in values.items()
+            }
+        _show(ctx, values)
+
+
+@configuration.command("migrate")
+def migrate_config_command(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview without changing files or databases.")
+    ] = False,
+) -> None:
+    """Import legacy settings into the canonical configuration layout."""
+    from src.service.migration import migrate_configuration, preview_migration
+
+    with _command_errors():
+        path = ctx.obj[0]
+        preview = preview_migration(path) if dry_run else asyncio.run(migrate_configuration(path))
+        _show(
+            ctx,
+            {
+                "model": preview.model,
+                "api_base": preview.api_base,
+                "credential": preview.credential_ref,
+                "model_source": preview.model_source,
+                "workspaces": [
+                    {"workspace_id": item.workspace_id, "root": str(item.root)}
+                    for item in preview.workspaces
+                ],
+                "workspace_source": preview.workspace_source,
+                "dry_run": dry_run,
+            },
+        )
+
+
+async def _workspace_transaction(
+    config: LocalServiceConfig, action: str, grant: WorkspaceConfig | str | None = None
+) -> list[dict[str, str]]:
+    from src.service.control_store import SQLiteControlStore
+
+    if config.schema_version != 1:
+        raise ValueError("Migrate the legacy configuration before editing workspace grants")
+    config.paths.control_db.parent.mkdir(parents=True, exist_ok=True)
+    store = SQLiteControlStore(config.paths.control_db)
+    await store.open()
+    try:
+        existing = await store.list_workspace_grants(config.profile_id)
+        if action == "add":
+            assert isinstance(grant, WorkspaceConfig)
+            if any(
+                item.workspace_id == grant.workspace_id or item.root == grant.root
+                for item in existing
+            ):
+                raise ValueError("Workspace grant already exists")
+            await store.replace_workspace_grants(config.profile_id, (*existing, grant))
+        elif action == "remove":
+            assert isinstance(grant, str)
+            selected = tuple(item for item in existing if item.workspace_id != grant)
+            if len(selected) == len(existing):
+                raise ValueError("Workspace grant was not found")
+            await store.replace_workspace_grants(config.profile_id, selected)
+        result = await store.list_workspace_grants(config.profile_id)
+        return [{"workspace_id": item.workspace_id, "root": str(item.root)} for item in result]
+    finally:
+        await store.close()
+
+
+@workspaces.command("list")
+def list_workspaces(ctx: typer.Context) -> None:
+    """List authorized local workspaces."""
+    with _command_errors():
+        _show(ctx, asyncio.run(_workspace_transaction(_config(ctx), "list")))
+
+
+@workspaces.command("add")
+def add_workspace(ctx: typer.Context, workspace_id: str, root: Path) -> None:
+    """Authorize a folder for the selected profile; restart a running service."""
+    with _command_errors():
+        grant = WorkspaceConfig(workspace_id, root.absolute())
+        _show(ctx, asyncio.run(_workspace_transaction(_config(ctx), "add", grant)))
+
+
+@workspaces.command("remove")
+def remove_workspace(ctx: typer.Context, workspace_id: str) -> None:
+    """Revoke a folder grant; restart a running service."""
+    with _command_errors():
+        _show(ctx, asyncio.run(_workspace_transaction(_config(ctx), "remove", workspace_id)))
 
 
 @contextmanager
@@ -98,6 +290,10 @@ def _client(
 def serve(ctx: typer.Context) -> None:
     """Start the loopback service."""
     with _command_errors():
+        if not ctx.obj[0].exists() and ctx.obj[2]:
+            from src.service.configuration import create_default_configuration
+
+            create_default_configuration(ctx.obj[0])
         if not asyncio.run(serve_local(_config(ctx))):
             raise typer.Exit(1)
 
@@ -120,16 +316,11 @@ def desktop(
 
     with _command_errors():
         path = ctx.obj[0]
-        source = ctx.parent.get_parameter_source("config") if ctx.parent else None
-        if (
-            path == _CONFIG
-            and not path.exists()
-            and source is not None
-            and source.name == "DEFAULT"
-        ):
-            config = default_desktop_config(Path.cwd() / ".harness-local")
-        else:
-            config = _config(ctx)
+        if not path.exists() and ctx.obj[2]:
+            from src.service.configuration import create_default_configuration
+
+            create_default_configuration(path)
+        config = _config(ctx)
         try:
             launch = desktop_launcher()
         except RuntimeError:
@@ -156,7 +347,7 @@ def desktop(
                         notice = str(error)
                         current = updated
                         continue
-                    current = updated
+                    current = load_settings(config)
                 notice = None
             try:
                 started = asyncio.run(run_desktop(current.apply(config), launch))

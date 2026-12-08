@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session } = require("electron");
 const { join } = require("node:path");
-const { panelPreferences, appearancePreferences } = require("./preferences.cjs");
+const { uiPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
 
 function readLaunchUrl() {
@@ -23,8 +23,8 @@ function readLaunchUrl() {
 async function openWindow() {
   const launchUrl = readLaunchUrl();
   await app.whenReady();
-  const appearance = appearancePreferences(join(app.getPath("userData"), "appearance.json"));
-  nativeTheme.themeSource = appearance.get().mode;
+  const ui = uiPreferences(app.getPath("userData"));
+  nativeTheme.themeSource = ui.getAppearance().mode;
   const browserSession = session.fromPartition("harness-desktop");
   browserSession.setPermissionCheckHandler(() => false);
   browserSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
@@ -52,30 +52,29 @@ async function openWindow() {
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
   window.webContents.on("will-redirect", (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  const panels = panelPreferences(join(app.getPath("userData"), "panels.json"));
   function fromWorkbench(event) {
     const frame = event.senderFrame;
     return event.sender === window.webContents && frame && frame === window.webContents.mainFrame
       && new URL(frame.url).origin === launchUrl.origin;
   }
   ipcMain.on("harness:read-panel", (event, panel) => {
-    event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && panels.get(panel);
+    event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && ui.getPanel(panel);
   });
   ipcMain.on("harness:write-panel", (event, panel, value) => {
     if (!fromWorkbench(event) || typeof panel !== "string") return;
     try {
-      panels.set(panel, value);
+      ui.setPanel(panel, value);
     } catch {
       console.error("Harness could not save the panel layout.");
     }
   });
   ipcMain.on("harness:read-appearance", (event) => {
-    event.returnValue = fromWorkbench(event) ? appearance.get() : { mode: "system", accent: "blue" };
+    event.returnValue = fromWorkbench(event) ? ui.getAppearance() : { mode: "system", accent: "blue" };
   });
   ipcMain.on("harness:write-appearance", (event, mode, accent) => {
     if (!fromWorkbench(event)) return;
     try {
-      if (!appearance.set(mode, accent)) return;
+      if (!ui.setAppearance(mode, accent)) return;
       nativeTheme.themeSource = mode;
       window.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb");
     } catch {

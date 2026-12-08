@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
+from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.application.observability import Observation
 from src.core.execution.commands import _check_child_id
 from src.core.ids import ProfileId, RunId, SessionId
 from src.core.tools.policy import PolicyEffect
+from src.service.config import WorkspaceConfig
 from src.service.permissions import (
     OperationClass,
     PermissionAudit,
@@ -157,7 +159,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4):
+            elif version not in (1, 2, 3, 4, 5, 6, 7, 8):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -165,10 +167,38 @@ class SQLiteControlStore:
                 db.executescript(_PERMISSION_SCHEMA)
             if version < 4:
                 db.executescript(_COMMAND_DIGEST_SCHEMA)
+            if version < 5:
+                db.executescript(_WORKSPACE_SCHEMA)
+            if version < 6:
+                db.executescript(_MODEL_BINDING_SCHEMA)
+            if version < 7:
+                db.executescript(_PENDING_KEYRING_SCHEMA)
+            if version < 8:
+                columns = {
+                    row[1] for row in db.execute("PRAGMA table_info(pending_keyring_deletions)")
+                }
+                db.execute("BEGIN IMMEDIATE")
+                if "owner_config_path" not in columns:
+                    db.execute(
+                        "ALTER TABLE pending_keyring_deletions ADD COLUMN owner_config_path TEXT"
+                    )
+                if "owner_profile_id" not in columns:
+                    db.execute(
+                        "ALTER TABLE pending_keyring_deletions ADD COLUMN owner_profile_id TEXT"
+                    )
+                db.execute("PRAGMA user_version = 8")
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
             db.execute(f"SELECT {_AUDIT_COLUMNS} FROM permission_audit LIMIT 0")
+            db.execute("SELECT profile_id, workspace_id, root FROM workspace_grants LIMIT 0")
+            db.execute(
+                "SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0"
+            )
+            db.execute(
+                "SELECT credential_ref, owner_config_path, owner_profile_id "
+                "FROM pending_keyring_deletions LIMIT 0"
+            )
 
         async with self._lock:
             if not self._opened:
@@ -178,6 +208,42 @@ class SQLiteControlStore:
     async def close(self) -> None:
         async with self._lock:
             self._opened = False
+
+    async def list_workspace_grants(self, profile_id: str) -> tuple[WorkspaceConfig, ...]:
+        ProfileId(profile_id)
+
+        def read(db: sqlite3.Connection) -> tuple[WorkspaceConfig, ...]:
+            rows = db.execute(
+                "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=? "
+                "ORDER BY workspace_id",
+                (profile_id,),
+            ).fetchall()
+            return tuple(WorkspaceConfig(identifier, Path(root)) for identifier, root in rows)
+
+        return await self._run(read)
+
+    async def replace_workspace_grants(
+        self, profile_id: str, grants: tuple[WorkspaceConfig, ...]
+    ) -> None:
+        ProfileId(profile_id)
+        if type(grants) is not tuple or any(type(item) is not WorkspaceConfig for item in grants):
+            raise ValueError("Invalid workspace grants")
+        identifiers = [item.workspace_id for item in grants]
+        try:
+            roots = [str(WorkspacePaths(item).root) for item in grants]
+        except OSError:
+            raise ValueError("Workspace folder is unavailable") from None
+        if len(set(identifiers)) != len(identifiers) or len(set(roots)) != len(roots):
+            raise ValueError("Duplicate workspace grant")
+
+        def write(db: sqlite3.Connection) -> None:
+            db.execute("DELETE FROM workspace_grants WHERE profile_id=?", (profile_id,))
+            db.executemany(
+                "INSERT INTO workspace_grants (profile_id, workspace_id, root) VALUES (?, ?, ?)",
+                ((profile_id, item.workspace_id, root) for item, root in zip(grants, roots)),
+            )
+
+        await self._run(write)
 
     async def upsert_session(self, record: SessionRecord) -> SessionRecord:
         def write(db: sqlite3.Connection) -> SessionRecord:
@@ -775,5 +841,39 @@ CREATE INDEX permission_rules_match ON permission_rules(
     command_family, command_digest, revoked_at
 );
 PRAGMA user_version = 4;
+COMMIT;
+"""
+
+_WORKSPACE_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS workspace_grants (
+    profile_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY(profile_id, workspace_id),
+    UNIQUE(profile_id, root)
+);
+PRAGMA user_version = 5;
+COMMIT;
+"""
+
+_MODEL_BINDING_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS run_model_bindings (
+    run_id TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    api_base TEXT NOT NULL,
+    credential_ref TEXT
+) STRICT;
+PRAGMA user_version = 6;
+COMMIT;
+"""
+
+_PENDING_KEYRING_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS pending_keyring_deletions (
+    credential_ref TEXT PRIMARY KEY
+) STRICT;
+PRAGMA user_version = 7;
 COMMIT;
 """

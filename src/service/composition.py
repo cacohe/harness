@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -93,6 +93,10 @@ async def create_local_service(
     store = SQLiteControlStore(paths.control_db)
     await store.open()
     try:
+        if config.schema_version == 1:
+            config = replace(
+                config, workspaces=await store.list_workspace_grants(config.profile_id)
+            )
         journal = SQLiteRunJournal(paths.run_db)
         app_config = ApplicationConfig(
             sqlite_path=paths.run_db,

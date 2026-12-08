@@ -161,7 +161,7 @@ function AuthenticatedShell({
           <Appearance />
           {!desktop ? <button type="button" onClick={() => void onSignOut(session)}>Sign out this tab</button> : null}
         </div>
-        {desktop && (!controller.selectedSessionId || controller.loading || controller.error) ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
+        {!controller.selectedSessionId || controller.loading || controller.error ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench

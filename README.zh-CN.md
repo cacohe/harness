@@ -20,15 +20,16 @@ uv sync --locked
 ```
 
 Core 不选择模型、数据库或工作目录，Harness 也不会自动加载 `.env` 文件。库调用方可以
-自行读取 `.env`，然后显式构造 adapter 和 `ApplicationConfig`。本地服务从
-`harness.toml` 读取模型和存储配置；模型供应商凭据从服务进程的环境中读取。参见
+自行读取 `.env`，然后显式构造 adapter 和 `ApplicationConfig`。若当前目录没有
+`harness.toml`，本地服务默认使用用户目录中的版本化 `harness/config.toml`。
+模型凭据使用环境变量或系统凭据库的显式引用；工作区授权保存在 `control.db`。参见
 [单机服务指南](docs/local-agent.md)。
 
 桌面预览版支持模型配置、项目选择和窗口内审批，见[桌面使用指南](docs/local-agent.md#桌面预览版)。
 
 ## 异步 API 与显式组合
 
-Windows 本地服务和 CLI 的安装、配置以及运行方式见 [单机服务指南](docs/local-agent.md)。
+本地服务和 CLI 的安装、配置以及运行方式见 [单机服务指南](docs/local-agent.md)。
 单机服务可从显式可信根目录提供有界 Native 工作区工具，并包含持久 permission 规则、
 脱敏审计、执行前再校验，以及列出/撤销权限的 CLI。未配置工作区时不会暴露本地工作区工具。
 

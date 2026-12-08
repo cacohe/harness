@@ -4,6 +4,41 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { test } = require("node:test");
 
+test("appearance and panels share one user interface preference file", (t) => {
+  const { uiPreferences } = require("./preferences.cjs");
+  const directory = mkdtempSync(join(tmpdir(), "harness-ui-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const first = uiPreferences(directory);
+  first.setAppearance("dark", "green");
+  first.setPanel("context", true);
+  const second = uiPreferences(directory);
+  assert.deepEqual(second.getAppearance(), { mode: "dark", accent: "green" });
+  assert.equal(second.getPanel("context"), true);
+  assert.deepEqual(readdirSync(directory), ["ui.json"]);
+});
+
+test("combined preferences import old files once without deleting them", (t) => {
+  const { uiPreferences } = require("./preferences.cjs");
+  const directory = mkdtempSync(join(tmpdir(), "harness-ui-migrate-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  writeFileSync(join(directory, "appearance.json"), JSON.stringify({ mode: "light", accent: "orange" }));
+  writeFileSync(join(directory, "panels.json"), JSON.stringify({ sessions: true, context: false }));
+  const settings = uiPreferences(directory);
+  assert.deepEqual(settings.getAppearance(), { mode: "light", accent: "orange" });
+  assert.equal(settings.getPanel("sessions"), true);
+  assert.equal(JSON.parse(readFileSync(join(directory, "ui.json"), "utf8")).panels.sessions, true);
+  assert.equal(readdirSync(directory).length, 3);
+});
+
+test("damaged combined preferences do not reread old preferences", (t) => {
+  const { uiPreferences } = require("./preferences.cjs");
+  const directory = mkdtempSync(join(tmpdir(), "harness-ui-damaged-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  writeFileSync(join(directory, "appearance.json"), JSON.stringify({ mode: "dark" }));
+  writeFileSync(join(directory, "ui.json"), "damaged");
+  assert.deepEqual(uiPreferences(directory).getAppearance(), { mode: "system", accent: "blue" });
+});
+
 test("a fresh window restores only boolean panel preferences", (t) => {
   const { panelPreferences } = require("./preferences.cjs");
   const directory = mkdtempSync(join(tmpdir(), "harness-panels-"));

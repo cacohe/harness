@@ -57,7 +57,7 @@ export function Workbench({ client, sessions, selectedSessionId, desktop, onMode
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop, onModelSettingsSaved, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModelSettingsSaved, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -93,7 +93,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, desktop
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
       <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
-        settings={desktop && <ModelSettings client={client} onSaved={onModelSettingsSaved} />}
+        settings={<ModelSettings client={client} onSaved={onModelSettingsSaved} />}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);

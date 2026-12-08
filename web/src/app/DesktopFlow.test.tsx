@@ -25,6 +25,29 @@ it("shows the live model and authorized directory and opens desktop settings", a
   expect(openSettings).toHaveBeenCalledOnce();
 });
 
+it("opens the shared model settings from a browser tab", async () => {
+  history.replaceState(null, "", "/");
+  sessionStorage.setItem("harness.browser-session", JSON.stringify({
+    token: "test-token", expiresAt: "2099-12-01T12:00:00Z",
+  }));
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value() { this.open = true; },
+  });
+  const fetcher = vi.fn<typeof fetch>(async (url) => {
+    if (url === "/v1/model-settings") return Response.json({
+      model: "openai/shared", api_base: "", source: "Configuration file",
+      credential: "Environment", needs_key: false, revision: "revision-1",
+    });
+    if (String(url).includes("/tasks")) return Response.json({ tasks: [], next_cursor: null });
+    return Response.json({ sessions: [] });
+  });
+  render(<App fetcher={fetcher} />);
+  const button = await screen.findByRole("button", { name: "Model settings" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  expect(await screen.findByText("Current configuration: Configuration file · Environment")).toBeVisible();
+});
+
 it.each([false, true])("refreshes the execution context after saving a different model (active session: %s)", async (activeSession) => {
   history.replaceState(null, "", "/?desktop=1");
   sessionStorage.setItem("harness.browser-session", JSON.stringify({
