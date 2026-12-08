@@ -26,6 +26,12 @@ def show_startup_error(message: str) -> None:
         print(message, file=sys.stderr)
 
 
+def desktop_ui_root() -> Path:
+    from src.desktop import ui
+
+    return Path(ui.__file__).resolve().parent / "ui_dist"
+
+
 def _self_test() -> None:
     import tkinter  # noqa: F401
 
@@ -38,7 +44,7 @@ def _self_test() -> None:
 
     from src.desktop.ui import _manifest, _safe_file
 
-    root = Path(__file__).resolve().parent / "ui_dist"
+    root = desktop_ui_root()
     _safe_file(root, "index.html")
     _manifest(root)
     uvicorn.Config(FastAPI()).load()

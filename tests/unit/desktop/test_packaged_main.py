@@ -3,6 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 
 
+def test_ui_asset_path_tracks_desktop_module_in_frozen_layout(tmp_path, monkeypatch):
+    from src.desktop import packaged_main, ui
+
+    module = tmp_path / "resources" / "backend" / "src" / "desktop" / "ui.py"
+    monkeypatch.setattr(ui, "__file__", str(module))
+
+    assert packaged_main.desktop_ui_root() == module.parent / "ui_dist"
+
+
 def test_packaged_entry_uses_user_config_away_from_checkout(tmp_path, monkeypatch):
     from src.desktop import packaged_main
 
