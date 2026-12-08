@@ -36,10 +36,10 @@ build-backend = "setuptools.build_meta"
 include = ["src", "src.*"]
 
 [tool.setuptools.package-data]
-"src.service" = [
-    "web_dist/index.html",
-    "web_dist/.vite/*.json",
-    "web_dist/assets/*",
+"src.desktop" = [
+    "ui_dist/index.html",
+    "ui_dist/.vite/*.json",
+    "ui_dist/assets/*",
 ]
 
 [tool.uv]

@@ -39,21 +39,15 @@ Harness 不会自动读取 `.env` 或 `.env.example`。`doctor` 检查配置格�
 工作区来源，再运行 `harness config migrate`。迁移保留原数据库路径，备份旧 TOML 为
 `harness.toml.bak`，并把工作区导入 `control.db`。迁移后旧设置不再覆盖新设置。
 
-保持 `harness serve` 运行，在第二个终端打开同一仓库目录。按需要选择 Web UI 或 CLI；
+保持 `harness serve` 运行，在第二个终端打开同一仓库目录使用 CLI；
 `harness chat` 会进入交互模式，使用 `/exit` 返回终端后再运行其他命令。
 
 ```powershell
-uv run --locked harness web
 uv run --locked harness chat
 uv run --locked harness --json chat --message "用一句话介绍你自己"
 uv run --locked harness session list
 uv run --locked harness session resume SESSION_ID
 ```
-
-`harness web` 要求 `harness serve` 已经在运行；它会通过本机 API 创建一次性 grant，
-再在默认浏览器中打开 Web UI。浏览器凭据只保存在当前标签页的 `sessionStorage`，最长有效
-12 小时；显式退出、服务重启或凭据到期后，需要重新运行 `harness web`。CLI 不会打印包含
-grant 的启动 URL。
 
 CLI 使用系统凭据库中同一 profile 的本地 API 令牌。服务仅绑定
 `127.0.0.1`。请勿通过反向代理或端口转发公开此服务。配置文件中的相对路径以
@@ -112,9 +106,9 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 及产物目录。诊断命令可检查本地配置、数据目录、SQLite 状态和服务可达性。
 
 当前单机版本包含会话聊天、运行控制、产物读取、持久权限/审计，以及显式工作区内的
-文件、搜索、补丁、Git 状态和 Native 命令工具。Web UI 已提供会话列表、对话历史、
-消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
-长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
+文件、搜索、补丁、Git 状态和 Native 命令工具。桌面工作台提供会话列表、对话历史、
+消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理可使用 CLI。
+长期记忆、独立任务队列、删除历史数据及网页读取/搜索与 MCP 工具尚未提供。
 
 ## 桌面预览版
 
@@ -153,4 +147,4 @@ Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`）；首次启动会创建该文件
 
 对话中会显示运行状态、工具调用及结果。遇到审批时，核对工具名称、工作区和目标，再选择 **Approve** 或 **Deny**。即使折叠 **Run context** 也可以处理审批。模型请求失败时，根据对话中的提示检查设置、测试连接或恢复网络。
 
-桌面会话有效期为 12 小时。到期后，点击 **Reconnect** 并在原生对话框中确认即可重新授权；也可通过 **File → Reconnect…** 主动更换本地窗口会话。这会撤销当前本地服务的所有窗口和浏览器标签令牌，不会删除系统凭据库中的供应商 API Key。关闭桌面窗口会结束本地服务；桌面工作台不显示 **Sign out**，因为这里没有远端账号登录。浏览器独立标签仍有 **Sign out this tab**，只撤销该标签令牌。需要使用独立 CLI 管理命令（例如导出产物或撤销权限）时，先关闭桌面版，然后在 Windows 上使用相同的数据路径启动 `harness serve`。
+桌面会话有效期为 12 小时。到期后，点击 **Reconnect** 并在原生对话框中确认即可重新授权；也可通过 **File → Reconnect…** 主动更换本地窗口会话。这会撤销当前本地服务的窗口令牌，不会删除系统凭据库中的供应商 API Key。关闭桌面窗口会结束本地服务。独立浏览器入口已移除；`harness serve` 只提供本地 API。需要使用独立 CLI 管理命令（例如导出产物或撤销权限）时，先关闭桌面版，然后在 Windows 上使用相同的数据路径启动 `harness serve`。

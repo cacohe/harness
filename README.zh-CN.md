@@ -26,6 +26,8 @@ Core 不选择模型、数据库或工作目录，Harness 也不会自动加载 
 [单机服务指南](docs/local-agent.md)。
 
 桌面预览版支持模型配置、项目选择和窗口内审批，见[桌面使用指南](docs/local-agent.md#桌面预览版)。
+工作台前端源码位于 `desktop/ui`，打包资源位于 `src/desktop/ui_dist`。
+`harness serve` 只提供本地 API，不提供独立浏览器入口。
 
 ## 异步 API 与显式组合
 

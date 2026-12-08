@@ -24,13 +24,13 @@ from src.core.execution.errors import ModelAccessError, RunErrorCode
 from src.core.execution.state import RunStatus
 from src.core.persistence.journal import JournalError
 from src.core.tools.policy import PolicyEffect
+from src.desktop.sessions import DesktopSessionError, DesktopSessionManager
+from src.desktop.ui import mount_desktop_ui
 from src.service.auth import (
     AuthenticatedPrincipal,
     AuthenticationError,
-    CredentialKind,
     LocalAuthenticator,
 )
-from src.service.browser_sessions import BrowserSessionError, BrowserSessionManager
 from src.service.control_store import ControlStoreError
 from src.service.facade import LocalAgentService, UnknownSessionError
 from src.service.model_settings import DesktopModelSettings, Endpoint, SettingsError
@@ -44,7 +44,6 @@ from src.service.serialization import (
 )
 from src.service.sse import cursor, event_stream
 from src.service.timeline import timeline_page_view
-from src.service.web import mount_web_ui
 
 
 class _Body(BaseModel):
@@ -84,7 +83,7 @@ class _ModelSettings(_Body):
     revision: str | None = None
 
 
-class _BrowserExchange(_Body):
+class _DesktopExchange(_Body):
     grant: str
 
 
@@ -122,8 +121,8 @@ def create_app(
     max_list_items: int,
     event_poll_seconds: float = 0.25,
     model_settings: DesktopModelSettings | None = None,
-    browser_sessions: BrowserSessionManager | None = None,
-    web_root: Path | None = None,
+    desktop_sessions: DesktopSessionManager | None = None,
+    desktop_ui_root: Path | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -133,9 +132,9 @@ def create_app(
             await service.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    sessions = browser_sessions or authenticator.browser_sessions
-    if sessions is not authenticator.browser_sessions:
-        raise ValueError("Authenticator and API must share browser sessions")
+    sessions = desktop_sessions or authenticator.desktop_sessions
+    if sessions is not authenticator.desktop_sessions:
+        raise ValueError("Authenticator and API must share desktop sessions")
 
     async def authorize(request: Request) -> AuthenticatedPrincipal:
         return authenticator.authorize(
@@ -154,8 +153,8 @@ def create_app(
     async def body_limit(_request: Request, _exc: Exception) -> JSONResponse:
         return _error(413, "request_too_large", "Request body exceeds the configured size.")
 
-    @app.exception_handler(BrowserSessionError)
-    async def browser_auth_error(_request: Request, _exc: Exception) -> JSONResponse:
+    @app.exception_handler(DesktopSessionError)
+    async def desktop_auth_error(_request: Request, _exc: Exception) -> JSONResponse:
         return _error(401, "unauthorized", "Local credentials are required.")
 
     @app.exception_handler(ValueError)
@@ -189,43 +188,26 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/v1/browser-sessions/exchange")
-    async def exchange_browser_session(request: Request) -> JSONResponse:
-        if request.headers.get("origin") != authenticator.browser_origin:
-            raise AuthenticationError(origin_rejected=True)
-        raw = await _body(request, max_request_bytes)
-        try:
-            data = _BrowserExchange.model_validate_json(raw)
-        except (ValidationError, ValueError):
-            raise BrowserSessionError("Browser session authentication failed") from None
-        token, expires_at = sessions.exchange(
-            data.grant,
-            origin=request.headers.get("origin"),
-            port=urlsplit(authenticator.browser_origin).port or 0,
-        )
-        return JSONResponse(
-            {"token": token, "expires_at": expires_at.isoformat()},
-            headers={"Cache-Control": "no-store"},
-        )
+    if desktop_ui_root is not None:
 
-    @routes.post("/browser-sessions", status_code=201)
-    async def create_browser_session(
-        principal: AuthenticatedPrincipal = Depends(authorize),
-    ) -> JSONResponse:
-        if principal.kind is not CredentialKind.KEYRING:
-            return _error(403, "keyring_required", "Keyring credentials are required.")
-        grant = sessions.issue_bootstrap()
-        return JSONResponse(
-            {"launch_url": f"{authenticator.browser_origin}/#bootstrap={grant}"},
-            status_code=201,
-            headers={"Cache-Control": "no-store"},
-        )
-
-    @routes.delete("/browser-sessions/current", status_code=204)
-    async def revoke_browser_session(request: Request) -> Response:
-        _scheme, _separator, token = (request.headers.get("authorization") or "").partition(" ")
-        sessions.revoke(token)
-        return Response(status_code=204)
+        @app.post("/v1/desktop-sessions/exchange")
+        async def exchange_desktop_session(request: Request) -> JSONResponse:
+            if request.headers.get("origin") != authenticator.desktop_origin:
+                raise AuthenticationError(origin_rejected=True)
+            raw = await _body(request, max_request_bytes)
+            try:
+                data = _DesktopExchange.model_validate_json(raw)
+            except (ValidationError, ValueError):
+                raise DesktopSessionError("Desktop session authentication failed") from None
+            token, expires_at = sessions.exchange(
+                data.grant,
+                origin=request.headers.get("origin"),
+                port=urlsplit(authenticator.desktop_origin).port or 0,
+            )
+            return JSONResponse(
+                {"token": token, "expires_at": expires_at.isoformat()},
+                headers={"Cache-Control": "no-store"},
+            )
 
     @routes.get("/context")
     async def context() -> JSONResponse:
@@ -542,9 +524,6 @@ def create_app(
         )
 
     app.include_router(routes)
-    selected_web_root = web_root or Path(__file__).with_name("web_dist")
-    if selected_web_root.joinpath("index.html").is_file():
-        mount_web_ui(app, root=selected_web_root)
-    elif web_root is not None:
-        raise ValueError("Web UI assets are unavailable")
+    if desktop_ui_root is not None:
+        mount_desktop_ui(app, root=desktop_ui_root)
     return app

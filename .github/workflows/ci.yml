@@ -27,28 +27,28 @@ jobs:
         with:
           node-version: "24.22.3"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: desktop/ui/package-lock.json
 
       - name: Install frontend
-        run: npm --prefix web ci
+        run: npm --prefix desktop/ui ci
 
       - name: Test desktop preferences
         run: node --test desktop/*.test.cjs
 
-      - name: Test frontend
-        run: npm --prefix web test -- --run
+      - name: Test desktop UI
+        run: npm --prefix desktop/ui test -- --run
 
       - name: Check frontend types
-        run: npm --prefix web run typecheck
+        run: npm --prefix desktop/ui run typecheck
 
       - name: Check frontend lint
-        run: npm --prefix web run lint
+        run: npm --prefix desktop/ui run lint
 
       - name: Build frontend
-        run: npm --prefix web run build
+        run: npm --prefix desktop/ui run build
 
       - name: Verify packaged frontend is current
-        run: diff -r web/dist src/service/web_dist
+        run: diff -r desktop/ui/dist src/desktop/ui_dist
 
       - name: Install
         run: uv sync --locked
@@ -84,7 +84,7 @@ jobs:
       - name: Build Python packages
         run: uv build
 
-      - name: Verify installed wheel Web UI
+      - name: Verify installed wheel desktop UI
         run: |
           python -m venv .wheel-check
           .wheel-check/bin/python -m pip install --no-deps dist/*.whl
@@ -92,7 +92,7 @@ jobs:
           import json
           from importlib.resources import files
 
-          root = files("src.service").joinpath("web_dist")
+          root = files("src.desktop").joinpath("ui_dist")
           manifest = json.loads(root.joinpath(".vite/manifest.json").read_text(encoding="utf-8"))
           assert root.joinpath("index.html").is_file()
           for item in manifest.values():

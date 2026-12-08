@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from src.service.auth import KeyringTokenStore, LocalAuthenticator, TokenStore
@@ -65,6 +66,11 @@ async def local_server(
                         model_settings=settings,
                         max_list_items=config.max_list_items,
                         event_poll_seconds=config.event_poll_seconds,
+                        desktop_ui_root=(
+                            Path(__file__).resolve().parents[1] / "desktop" / "ui_dist"
+                            if desktop
+                            else None
+                        ),
                     ),
                     host=config.host,
                     port=config.port,

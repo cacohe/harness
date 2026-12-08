@@ -5,13 +5,11 @@ import json
 import os
 import sqlite3
 import tomllib
-import webbrowser
 from contextlib import closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Iterator, Literal, cast
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import typer
@@ -357,36 +355,6 @@ def desktop(
             if not started:
                 raise typer.Exit(1)
             return
-
-
-@app.command()
-def web(ctx: typer.Context) -> None:
-    """Open the authenticated local Web UI in the default browser."""
-    with _client(ctx, generic_connection_error=True) as client:
-        config = _config(ctx)
-        response = client.create_browser_session()
-        launch_url = response.get("launch_url")
-        if not isinstance(launch_url, str) or len(launch_url) > 4096:
-            raise ValueError("Invalid browser launch URL")
-        parsed = urlsplit(launch_url)
-        fragment = parse_qs(parsed.fragment, keep_blank_values=True, strict_parsing=True)
-        if (
-            parsed.scheme != "http"
-            or parsed.hostname != "127.0.0.1"
-            or parsed.port != config.port
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.path != "/"
-            or parsed.query
-            or set(fragment) != {"bootstrap"}
-            or len(fragment["bootstrap"]) != 1
-            or not fragment["bootstrap"][0]
-            or len(fragment["bootstrap"][0]) > 256
-        ):
-            raise ValueError("Invalid browser launch URL")
-        if not webbrowser.open(launch_url, new=2):
-            raise RuntimeError("Browser did not accept the launch URL")
-        typer.echo("Opened the local Harness UI.")
 
 
 @app.command()

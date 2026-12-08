@@ -3,22 +3,37 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.execution.errors import RunErrorCode
 from src.core.persistence.journal import JournalError
+from src.desktop.sessions import DesktopSessionManager
 from src.service.auth import LocalAuthenticator, MemoryTokenStore
-from src.service.browser_sessions import BrowserSessionManager
 from src.service.composition import ServiceDependencies, create_local_service
 from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
 from src.service.control_store import SessionRecord
 from src.service.sse import event_stream
 
 
-def test_event_stream_ends_at_browser_credential_deadline():
+def _desktop_ui_root(tmp_path):
+    root = tmp_path / "desktop-ui"
+    (root / ".vite").mkdir(parents=True)
+    (root / "assets").mkdir()
+    (root / "index.html").write_text(
+        '<!doctype html><script type="module" src="/desktop/assets/app-abc123.js"></script>',
+        encoding="utf-8",
+    )
+    (root / "assets" / "app-abc123.js").write_text("export {};", encoding="utf-8")
+    (root / ".vite" / "manifest.json").write_text(
+        json.dumps({"index.html": {"file": "assets/app-abc123.js"}}),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_event_stream_ends_at_desktop_credential_deadline():
     class EmptyStore:
         async def read_events(self, *, run_id, after_id, limit):
             await asyncio.sleep(10)
@@ -296,7 +311,7 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
     asyncio.run(scenario())
 
 
-def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
+def test_desktop_session_exchange_is_not_a_browser_entry(tmp_path):
     from src.service.api import create_app
     from src.service.composition import SystemClock
 
@@ -316,41 +331,35 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
         )
         service = await create_local_service(config, ServiceDependencies(model=Model()))
         keyring_token = MemoryTokenStore().load_or_create("default")
-        browser_sessions = BrowserSessionManager("default", SystemClock())
+        desktop_sessions = DesktopSessionManager("default", SystemClock())
         authenticator = LocalAuthenticator(
             keyring_token,
             port=8765,
-            browser_sessions=browser_sessions,
+            desktop_sessions=desktop_sessions,
         )
         app = create_app(
             service,
             authenticator,
-            browser_sessions=browser_sessions,
+            desktop_sessions=desktop_sessions,
             max_request_bytes=1024,
             max_list_items=128,
+            desktop_ui_root=_desktop_ui_root(tmp_path),
         )
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
-                issued = await client.post(
-                    "/v1/browser-sessions",
-                    headers={"Authorization": f"Bearer {keyring_token}"},
-                )
-                assert issued.status_code == 201, issued.text
-                launch_url = issued.json()["launch_url"]
-                parsed = urlsplit(launch_url)
-                assert (parsed.scheme, parsed.hostname, parsed.port, parsed.query) == (
-                    "http",
-                    "127.0.0.1",
-                    8765,
-                    "",
-                )
-                grant = parse_qs(parsed.fragment)["bootstrap"][0]
+                assert (
+                    await client.post(
+                        "/v1/browser-sessions",
+                        headers={"Authorization": f"Bearer {keyring_token}"},
+                    )
+                ).status_code == 404
+                grant = desktop_sessions.issue_bootstrap()
 
                 for origin in (None, "https://remote.test"):
                     rejected = await client.post(
-                        "/v1/browser-sessions/exchange",
+                        "/v1/desktop-sessions/exchange",
                         json={"grant": grant},
                         headers={} if origin is None else {"Origin": origin},
                     )
@@ -358,29 +367,26 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
                     assert grant not in rejected.text
 
                 exchanged = await client.post(
-                    "/v1/browser-sessions/exchange",
+                    "/v1/desktop-sessions/exchange",
                     json={"grant": grant},
                     headers={"Origin": "http://127.0.0.1:8765"},
                 )
                 assert exchanged.status_code == 200
                 assert exchanged.headers["cache-control"] == "no-store"
-                browser_token = exchanged.json()["token"]
-                browser_headers = {
-                    "Authorization": f"Bearer {browser_token}",
+                desktop_token = exchanged.json()["token"]
+                desktop_headers = {
+                    "Authorization": f"Bearer {desktop_token}",
                     "Origin": "http://127.0.0.1:8765",
                 }
                 assert (
                     await client.get(
                         "/v1/sessions",
-                        headers={"Authorization": f"Bearer {browser_token}"},
+                        headers={"Authorization": f"Bearer {desktop_token}"},
                     )
                 ).status_code == 200
 
-                browser_issue = await client.post("/v1/browser-sessions", headers=browser_headers)
-                assert browser_issue.status_code == 403
-
                 replay = await client.post(
-                    "/v1/browser-sessions/exchange",
+                    "/v1/desktop-sessions/exchange",
                     json={"grant": grant},
                     headers={"Origin": "http://127.0.0.1:8765"},
                 )
@@ -389,7 +395,7 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
 
                 for content in (b'{"grant":', b"{}", b'{"grant":42}'):
                     malformed = await client.post(
-                        "/v1/browser-sessions/exchange",
+                        "/v1/desktop-sessions/exchange",
                         content=content,
                         headers={
                             "Content-Type": "application/json",
@@ -399,12 +405,12 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
                     assert malformed.status_code == 401
                     assert grant not in malformed.text
 
-                revoked = await client.delete(
-                    "/v1/browser-sessions/current", headers=browser_headers
-                )
-                assert revoked.status_code == 204
                 assert (
-                    await client.get("/v1/sessions", headers=browser_headers)
+                    await client.delete("/v1/browser-sessions/current", headers=desktop_headers)
+                ).status_code == 404
+                desktop_sessions.revoke_all()
+                assert (
+                    await client.get("/v1/sessions", headers=desktop_headers)
                 ).status_code == 401
         finally:
             await service.close()
@@ -412,7 +418,7 @@ def test_browser_session_issue_exchange_use_revoke_and_replay(tmp_path):
     asyncio.run(scenario())
 
 
-def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
+def test_desktop_authenticated_event_stream_ends_when_token_expires(tmp_path):
     from src.service.api import create_app
     from src.service.composition import SystemClock
 
@@ -437,17 +443,18 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
         )
         service = await create_local_service(config, ServiceDependencies(model=Model()))
         keyring_token = MemoryTokenStore().load_or_create("default")
-        browser_sessions = BrowserSessionManager("default", SystemClock(), token_ttl_seconds=1)
+        desktop_sessions = DesktopSessionManager("default", SystemClock(), token_ttl_seconds=1)
         authenticator = LocalAuthenticator(
-            keyring_token, port=8765, browser_sessions=browser_sessions
+            keyring_token, port=8765, desktop_sessions=desktop_sessions
         )
         app = create_app(
             service,
             authenticator,
-            browser_sessions=browser_sessions,
+            desktop_sessions=desktop_sessions,
             max_request_bytes=1024,
             max_list_items=128,
             event_poll_seconds=0.01,
+            desktop_ui_root=_desktop_ui_root(tmp_path),
         )
         headers = {"Authorization": f"Bearer {keyring_token}"}
         try:
@@ -457,16 +464,16 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
                 session = (await client.post("/v1/sessions", json={})).json()["session_id"]
                 submitted = await client.post(
                     f"/v1/sessions/{session}/messages",
-                    json={"message": "wait", "submission_id": "browser-expiry"},
+                    json={"message": "wait", "submission_id": "desktop-expiry"},
                 )
                 assert submitted.status_code == 202
                 await asyncio.wait_for(started.wait(), 1)
                 run_id = submitted.json()["run_id"]
-                params = {"session_id": session, "submission_id": "browser-expiry"}
-                # Start the short browser-token lifetime after the run setup is complete.
+                params = {"session_id": session, "submission_id": "desktop-expiry"}
+                # Start the short desktop-token lifetime after the run setup is complete.
                 origin = "http://127.0.0.1:8765"
-                token, _ = browser_sessions.exchange(
-                    browser_sessions.issue_bootstrap(), origin=origin, port=8765
+                token, _ = desktop_sessions.exchange(
+                    desktop_sessions.issue_bootstrap(), origin=origin, port=8765
                 )
                 client.headers.update({"Authorization": f"Bearer {token}", "Origin": origin})
                 before = asyncio.get_running_loop().time()
@@ -482,25 +489,14 @@ def test_browser_authenticated_event_stream_ends_when_token_expires(tmp_path):
     asyncio.run(scenario())
 
 
-def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
+def test_desktop_static_routes_are_only_mounted_for_desktop(tmp_path):
     from src.service.api import create_app
 
     class Model:
         async def complete(self, request):
             return ModelResponse("done")
 
-    web_root = tmp_path / "web"
-    (web_root / ".vite").mkdir(parents=True)
-    (web_root / "assets").mkdir()
-    (web_root / "index.html").write_text(
-        '<!doctype html><script type="module" src="/assets/app-abc123.js"></script>',
-        encoding="utf-8",
-    )
-    (web_root / "assets" / "app-abc123.js").write_text("export {};", encoding="utf-8")
-    (web_root / ".vite" / "manifest.json").write_text(
-        json.dumps({"index.html": {"file": "assets/app-abc123.js"}}),
-        encoding="utf-8",
-    )
+    desktop_ui_root = _desktop_ui_root(tmp_path)
 
     async def scenario():
         service = await create_local_service(
@@ -516,18 +512,39 @@ def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
             ServiceDependencies(model=Model()),
         )
         token = MemoryTokenStore().load_or_create("default")
+        authenticator = LocalAuthenticator(token, port=8765)
         app = create_app(
             service,
-            LocalAuthenticator(token, port=8765),
+            authenticator,
             max_request_bytes=1024,
             max_list_items=128,
-            web_root=web_root,
+        )
+        desktop_app = create_app(
+            service,
+            authenticator,
+            max_request_bytes=1024,
+            max_list_items=128,
+            desktop_ui_root=desktop_ui_root,
         )
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://test"
             ) as client:
-                for route in ("/", "/tasks", "/permissions", "/audit", "/archived"):
+                for route in (
+                    "/",
+                    "/desktop",
+                    "/desktop/assets/app-abc123.js",
+                    "/v1/desktop-sessions/exchange",
+                ):
+                    assert (await client.get(route)).status_code == 404
+                assert (
+                    await client.post("/v1/desktop-sessions/exchange", json={})
+                ).status_code == 404
+            async with AsyncClient(
+                transport=ASGITransport(app=desktop_app), base_url="http://test"
+            ) as client:
+                assert (await client.get("/")).status_code == 404
+                for route in ("/desktop",):
                     response = await client.get(route)
                     assert response.status_code == 200
                     assert response.headers["cache-control"] == "no-store"
@@ -537,7 +554,7 @@ def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
                     assert "default-src 'none'" in response.headers["content-security-policy"]
                     assert "<script" in response.text
 
-                asset = await client.get("/assets/app-abc123.js")
+                asset = await client.get("/desktop/assets/app-abc123.js")
                 assert asset.status_code == 200
                 assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
                 assert asset.headers["x-content-type-options"] == "nosniff"
@@ -545,8 +562,8 @@ def test_web_static_routes_are_public_bounded_and_do_not_shadow_api(tmp_path):
                 auth = {"Authorization": f"Bearer {token}"}
                 for route in (
                     "/unknown",
-                    "/assets/missing.js",
-                    "/assets/%2e%2e/index.html",
+                    "/desktop/assets/missing.js",
+                    "/desktop/assets/%2e%2e/index.html",
                     "/v1/unknown",
                     "/v1/artifacts/missing/download?session_id=missing&run_id=missing&submission_id=missing",
                 ):
