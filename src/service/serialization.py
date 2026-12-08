@@ -8,7 +8,7 @@ from src.core.artifacts.contracts import ArtifactRef
 from src.core.execution.events import JsonValue
 from src.core.execution.state import RunState, ToolCallState
 from src.service.control_store import ServiceEvent, SessionRecord
-from src.service.permissions import PermissionAudit, PermissionRule
+from src.service.permissions import PermissionAudit, PermissionRule, arguments_digest
 
 _SAFE_TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
@@ -46,7 +46,28 @@ def _approval_preview(call: ToolCallState) -> dict[str, JsonValue] | None:
         return None
     if type(arguments) is not dict:
         return None
-    name = call.request.name.rsplit("__", 1)[-1]
+    full_name = call.request.name
+    name = full_name.rsplit("__", 1)[-1]
+    if (
+        call.request.approval_scope == "execute"
+        and call.request.workspace_id.startswith("mcp-")
+        and "__" in full_name
+    ):
+        return {
+            "operation": "mcp",
+            "provider": full_name.split("__", 1)[0],
+            "argument_count": str(len(arguments)),
+            "arguments_sha256": arguments_digest(arguments),
+        }
+    if name == "docker_run" and call.request.approval_scope == "docker":
+        command = arguments.get("command")
+        cwd = arguments.get("cwd", ".")
+        return {
+            "operation": "docker",
+            "command": _command_preview(command),
+            "cwd": _bounded_preview(cwd),
+            "arguments_sha256": arguments_digest(arguments),
+        }
     if name == "apply_patch" and type(arguments.get("path")) is str:
         return {"operation": "write", "resource": arguments["path"]}
     if name == "run_command":
@@ -58,10 +79,29 @@ def _approval_preview(call: ToolCallState) -> dict[str, JsonValue] | None:
 
 
 def safe_tool_name(name: str) -> str:
-    """Return a bounded display label without provider or server prefixes."""
+    """Return a bounded display label retaining its provider identity."""
 
-    candidate = name.rsplit("__", 1)[-1]
-    return candidate if _SAFE_TOOL_NAME.fullmatch(candidate) is not None else "tool"
+    return name if _SAFE_TOOL_NAME.fullmatch(name) is not None else "tool"
+
+
+def _bounded_preview(value: object, *, limit: int = 256) -> str:
+    if type(value) is not str:
+        return "invalid"
+    clean = "".join(char if char.isprintable() else " " for char in value)
+    encoded = clean.encode("utf-8")
+    return clean if len(encoded) <= limit else encoded[:limit].decode("utf-8", "ignore") + "…"
+
+
+def _command_preview(value: object) -> str:
+    if type(value) is not str:
+        return "invalid"
+    # The exact arguments are only bound by digest; mask common credential forms in UI text.
+    redacted = re.sub(
+        r"(?i)(\b(?:token|password|secret|api[_-]?key)\b\s*=\s*)[^\s;&|]+",
+        r"\1[redacted]",
+        value,
+    )
+    return _bounded_preview(redacted)
 
 
 def run_view(state: RunState, *, limit: int = 128) -> dict[str, JsonValue]:
@@ -157,6 +197,7 @@ def audit_view(audit: PermissionAudit) -> dict[str, JsonValue]:
         "rule_id": audit.rule_id,
         "resource_name": audit.resource_name,
         "command_family": audit.command_family,
+        "argument_digest": audit.argument_digest,
         "category": audit.category,
         "created_at": audit.created_at,
     }

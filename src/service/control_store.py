@@ -36,7 +36,8 @@ _RULE_COLUMNS = (
 )
 _AUDIT_COLUMNS = (
     "audit_id, profile_id, session_id, run_id, tool_call_id, effect, operation, "
-    "tool_name, workspace_id, rule_id, resource_name, command_family, category, created_at"
+    "tool_name, workspace_id, rule_id, resource_name, command_family, category, created_at, "
+    "argument_digest"
 )
 
 
@@ -159,7 +160,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4, 5, 6, 7, 8):
+            elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -187,6 +188,15 @@ class SQLiteControlStore:
                         "ALTER TABLE pending_keyring_deletions ADD COLUMN owner_profile_id TEXT"
                     )
                 db.execute("PRAGMA user_version = 8")
+            if version < 9:
+                audit_columns = {
+                    row[1] for row in db.execute("PRAGMA table_info(permission_audit)")
+                }
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                if "argument_digest" not in audit_columns:
+                    db.execute("ALTER TABLE permission_audit ADD COLUMN argument_digest TEXT")
+                db.execute("PRAGMA user_version = 9")
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
@@ -529,7 +539,7 @@ class SQLiteControlStore:
         def write(db: sqlite3.Connection) -> None:
             db.execute(
                 f"""INSERT INTO permission_audit ({_AUDIT_COLUMNS})
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 _audit_values(audit),
             )
 
@@ -722,6 +732,7 @@ def _audit_values(audit: PermissionAudit) -> tuple[object, ...]:
         audit.command_family,
         audit.category,
         audit.created_at,
+        audit.argument_digest,
     )
 
 
@@ -742,6 +753,7 @@ def _permission_audit(row: tuple[Any, ...]) -> PermissionAudit:
             resource_name=row[10],
             command_family=row[11],
             category=row[12],
+            argument_digest=row[14],
         )
     except (IndexError, TypeError, ValueError):
         raise ControlStoreError from None

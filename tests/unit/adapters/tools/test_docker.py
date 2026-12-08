@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 import threading
 from pathlib import Path
@@ -29,7 +30,7 @@ def test_gateway_requires_digest_pinned_image() -> None:
         )
 
 
-def _gateway(tmp_path: Path) -> DockerToolGateway:
+def _gateway(tmp_path: Path, *, protected_paths: tuple[Path, ...] = ()) -> DockerToolGateway:
     externalizer = PolicyArtifactExternalizer(
         InMemoryArtifactRepository(1024),
         ArtifactPolicy(512, 1024, 128, frozenset({"application/json"})),
@@ -41,6 +42,7 @@ def _gateway(tmp_path: Path) -> DockerToolGateway:
         docker_executable=Path(sys.executable),
         image="example.invalid/tool@sha256:" + "a" * 64,
         workspace_root=tmp_path.resolve(),
+        protected_paths=protected_paths,
     )
 
 
@@ -83,6 +85,86 @@ def test_create_argv_contains_all_hardening_and_no_shell(tmp_path: Path) -> None
         assert required in joined
     assert args[-2:] == ["-lc", "echo ok"]
     assert gateway._host.startswith(("npipe://", "unix://"))
+
+
+def test_gateway_rejects_hardlink_added_after_initialization(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "config.toml"
+    protected.write_text("private")
+    gateway = _gateway(workspace, protected_paths=(protected,))
+    try:
+        os.link(protected, workspace / "alias.toml")
+    except OSError:
+        pytest.skip("Filesystem does not support hard links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        gateway._create_arguments("container", DockerInvocation("echo ok"))
+
+
+def test_gateway_rejects_hardlink_to_protected_symlink_target(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "config.toml"
+    protected.write_text("private")
+    link = tmp_path / "current-config.toml"
+    try:
+        link.symlink_to(protected)
+        os.link(protected, workspace / "alias.toml")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(link,))
+
+
+def test_gateway_rejects_hardlink_beneath_protected_symlink_directory(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "data"
+    protected.mkdir()
+    secret = protected / "secret.txt"
+    secret.write_text("private")
+    link = tmp_path / "current-data"
+    try:
+        link.symlink_to(protected, target_is_directory=True)
+        os.link(secret, workspace / "alias.txt")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(link,))
+
+
+def test_gateway_rejects_hardlink_to_symlink_in_protected_directory(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "data"
+    protected.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("private")
+    try:
+        (protected / "current-secret.txt").symlink_to(secret)
+        os.link(secret, workspace / "alias.txt")
+    except OSError:
+        pytest.skip("Filesystem does not support links")
+    with pytest.raises(ValueError, match="Docker workspace"):
+        _gateway(workspace, protected_paths=(protected,))
+
+
+def test_gateway_allows_hardlinks_unrelated_to_service_data(tmp_path: Path) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    protected = tmp_path / "config.toml"
+    protected.write_text("private")
+    source = workspace / "source.txt"
+    source.write_text("shared")
+    try:
+        os.link(source, workspace / "alias.txt")
+    except OSError:
+        pytest.skip("Filesystem does not support hard links")
+    gateway = _gateway(workspace, protected_paths=(protected,))
+    assert gateway._create_arguments("container", DockerInvocation("echo ok"))[-2:] == [
+        "-lc",
+        "echo ok",
+    ]
 
 
 def test_command_timeout_and_cancel_kill_process(tmp_path: Path, monkeypatch) -> None:

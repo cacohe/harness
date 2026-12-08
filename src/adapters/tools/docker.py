@@ -5,6 +5,7 @@ import math
 import os
 import re
 import secrets
+import stat
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ from src.core.tools.contracts import ToolRequest, ToolResult, ToolResultStatus
 
 _IMAGE = re.compile(r"[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}")
 _USER = re.compile(r"[1-9][0-9]*:[1-9][0-9]*")
+_MAX_MOUNT_ENTRIES = 100_000
+_MAX_MOUNT_DEPTH = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +49,7 @@ class DockerToolGateway(LocalToolGateway):
         docker_executable: Path,
         image: str,
         workspace_root: Path,
+        protected_paths: tuple[Path, ...] = (),
         docker_host: str | None = None,
         timeout_seconds: float = 60.0,
         builder_timeout_seconds: float = 5.0,
@@ -72,9 +76,16 @@ class DockerToolGateway(LocalToolGateway):
             raise ValueError("Docker image must be digest pinned")
         if type(workspace_root) is not type(Path()) or not workspace_root.is_absolute():
             raise ValueError("Docker workspace must be an absolute path")
+        if stat.S_ISLNK(workspace_root.lstat().st_mode) or _reparse(workspace_root.lstat()):
+            raise ValueError("Docker workspace is invalid")
         root = workspace_root.resolve(strict=True)
         if not root.is_dir() or resolved_cli.is_relative_to(root):
             raise ValueError("Docker workspace is invalid")
+        if type(protected_paths) is not tuple or any(
+            not isinstance(path, Path) or not path.is_absolute() for path in protected_paths
+        ):
+            raise ValueError("Docker protected paths are invalid")
+        _validate_mount_tree(root, protected_paths)
         host = docker_host or (
             "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
         )
@@ -95,6 +106,7 @@ class DockerToolGateway(LocalToolGateway):
         self._docker = str(resolved_cli)
         self._image = image
         self._root = root
+        self._protected_paths = protected_paths
         self._host = host
         self._cleanup_timeout = _duration(cleanup_timeout_seconds, "Docker cleanup timeout")
         self._builder_timeout = _duration(builder_timeout_seconds, "Docker builder timeout")
@@ -154,7 +166,7 @@ class DockerToolGateway(LocalToolGateway):
 
     async def _run(self, invocation: DockerInvocation) -> dict[str, JsonValue]:
         name = f"harness-{secrets.token_hex(16)}"
-        create = self._create_arguments(name, invocation)
+        create = await asyncio.to_thread(self._create_arguments, name, invocation)
         process: asyncio.subprocess.Process | None = None
         try:
             result = await self._command(create, self._cleanup_timeout)
@@ -200,6 +212,7 @@ class DockerToolGateway(LocalToolGateway):
             await _finish_cleanup(cleanup)
 
     def _create_arguments(self, name: str, invocation: DockerInvocation) -> list[str]:
+        _validate_mount_tree(self._root, self._protected_paths)
         cwd = (self._root / invocation.cwd).resolve(strict=True)
         if not cwd.is_dir() or not cwd.is_relative_to(self._root):
             raise ValueError("Docker working directory escapes workspace")
@@ -297,6 +310,83 @@ class DockerToolGateway(LocalToolGateway):
         for root in {str(self._root), str(self._root).replace("\\", "/")}:
             text = text.replace(root, "<workspace>")
         return text
+
+
+def _validate_mount_tree(root: Path, protected_paths: tuple[Path, ...]) -> None:
+    """Reject aliases to service files and Windows reparse points before bind mounting."""
+    protected = _protected_file_identities(protected_paths)
+    pending = [(root, 0)]
+    count = 0
+    try:
+        while pending:
+            directory, depth = pending.pop()
+            if depth > _MAX_MOUNT_DEPTH:
+                raise ValueError("Docker workspace exceeds mount inspection limits")
+            with os.scandir(directory) as children:
+                for child in children:
+                    count += 1
+                    if count > _MAX_MOUNT_ENTRIES:
+                        raise ValueError("Docker workspace exceeds mount inspection limits")
+                    # DirEntry.stat omits file identity fields on Windows.
+                    metadata = os.stat(child.path, follow_symlinks=False)
+                    if _reparse(metadata):
+                        raise ValueError("Docker workspace contains a reparse point")
+                    if stat.S_ISLNK(metadata.st_mode):
+                        continue
+                    if (
+                        stat.S_ISREG(metadata.st_mode)
+                        and (metadata.st_dev, metadata.st_ino) in protected
+                    ):
+                        raise ValueError("Docker workspace aliases service data")
+                    if stat.S_ISDIR(metadata.st_mode):
+                        pending.append((Path(child.path), depth + 1))
+    except OSError:
+        raise ValueError("Docker workspace cannot be inspected") from None
+
+
+def _reparse(metadata: os.stat_result) -> bool:
+    return bool(getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _protected_file_identities(paths: tuple[Path, ...]) -> set[tuple[int, int]]:
+    identities: set[tuple[int, int]] = set()
+    pending: list[tuple[Path, int, os.stat_result]] = []
+    visited_directories: set[tuple[int, int]] = set()
+    count = 0
+    try:
+        for path in paths:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            # Follow protected symlinks and reparse points so a workspace hard
+            # link to their target is compared against the target's identity.
+            metadata = path.stat()
+            if stat.S_ISREG(metadata.st_mode):
+                identities.add((metadata.st_dev, metadata.st_ino))
+            elif stat.S_ISDIR(metadata.st_mode):
+                pending.append((path, 0, metadata))
+        while pending:
+            directory, depth, metadata = pending.pop()
+            directory_identity = (metadata.st_dev, metadata.st_ino)
+            if directory_identity in visited_directories:
+                continue
+            visited_directories.add(directory_identity)
+            if depth > _MAX_MOUNT_DEPTH:
+                raise ValueError("Docker protected data exceeds inspection limits")
+            with os.scandir(directory) as children:
+                for child in children:
+                    count += 1
+                    if count > _MAX_MOUNT_ENTRIES:
+                        raise ValueError("Docker protected data exceeds inspection limits")
+                    metadata = os.stat(child.path)
+                    if stat.S_ISREG(metadata.st_mode):
+                        identities.add((metadata.st_dev, metadata.st_ino))
+                    elif stat.S_ISDIR(metadata.st_mode):
+                        pending.append((Path(child.path), depth + 1, metadata))
+    except OSError:
+        raise ValueError("Docker protected data cannot be inspected") from None
+    return identities
 
 
 async def _drain(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:

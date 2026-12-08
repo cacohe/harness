@@ -12,6 +12,12 @@ from urllib.parse import urlsplit
 
 from src.core.ids import ProfileId
 from src.core.tools.approval import validate_approval_binding
+from src.service.capability_config import (
+    DockerConfig,
+    MCPServerConfig,
+    parse_docker,
+    parse_mcp_servers,
+)
 
 _PATH_DEFAULTS = {
     "run_db": "harness.db",
@@ -99,6 +105,9 @@ class LocalServiceConfig:
     credential_ref: str | None = None
     config_path: Path | None = None
     schema_version: int = 0
+    skill_root: Path | None = None
+    mcp_servers: tuple[MCPServerConfig, ...] = ()
+    docker: DockerConfig | None = None
 
     def __post_init__(self) -> None:
         if type(self.schema_version) is not int or self.schema_version not in (0, 1):
@@ -131,6 +140,20 @@ class LocalServiceConfig:
             type(workspace) is not WorkspaceConfig for workspace in self.workspaces
         ):
             raise ValueError("Invalid workspaces")
+        if self.skill_root is not None and (
+            not isinstance(self.skill_root, Path)
+            or not self.skill_root.is_absolute()
+            or not self.skill_root.is_dir()
+        ):
+            raise ValueError("Invalid Skill root")
+        if type(self.mcp_servers) is not tuple or any(
+            type(server) is not MCPServerConfig for server in self.mcp_servers
+        ):
+            raise ValueError("Invalid MCP servers")
+        if len({server.name for server in self.mcp_servers}) != len(self.mcp_servers):
+            raise ValueError("Duplicate MCP server name")
+        if self.docker is not None and type(self.docker) is not DockerConfig:
+            raise ValueError("Invalid Docker configuration")
         identifiers = [workspace.workspace_id for workspace in self.workspaces]
         roots = [_path_identity(workspace.root) for workspace in self.workspaces]
         if len(set(identifiers)) != len(identifiers) or len(set(roots)) != len(roots):
@@ -233,7 +256,7 @@ def _load_structured_config(path: Path, data: dict[str, object]) -> LocalService
         or type(server) is not dict
         or set(server) - {"port", "max_request_bytes", "max_list_items", "event_poll_seconds"}
         or type(agent) is not dict
-        or set(agent) - {"system_prompt"}
+        or set(agent) - {"system_prompt", "skills_root", "mcp_servers", "docker"}
         or type(paths) is not dict
         or set(paths) - _PATH_DEFAULTS.keys()
     ):
@@ -258,7 +281,14 @@ def _load_structured_config(path: Path, data: dict[str, object]) -> LocalService
         if name in data:
             values[name] = data[name]
     values.update(server)
-    values.update(agent)
+    if "skills_root" in agent:
+        values["skill_root"] = _data_path(base, agent["skills_root"], directory=True)
+    if "mcp_servers" in agent:
+        values["mcp_servers"] = parse_mcp_servers(agent["mcp_servers"])
+    if "docker" in agent:
+        values["docker"] = parse_docker(agent["docker"])
+    if "system_prompt" in agent:
+        values["system_prompt"] = agent["system_prompt"]
     return LocalServiceConfig(config_path=path.absolute(), schema_version=1, **values)
 
 

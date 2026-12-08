@@ -12,3 +12,24 @@ credential = "env:OPENAI_API_KEY" # An environment variable, never the key itsel
 
 [agent]
 system_prompt = "You are a personal assistant. Ask when a request is unclear."
+
+# Optional capabilities shared by CLI, the local API, and desktop. Create this directory first.
+# skills_root = "./skills"
+#
+# [[agent.mcp_servers]]
+# name = "local"
+# transport = "stdio"
+# command = "/absolute/path/to/mcp-server"
+# args = ["--stdio"]
+# env = { SERVICE_TOKEN = "SERVICE_TOKEN" } # Server env name = host env name.
+#
+# [[agent.mcp_servers]]
+# name = "remote"
+# transport = "http"
+# url = "https://mcp.example.com/mcp"
+# authorization_env = "MCP_TOKEN" # Optional Bearer token from host environment.
+#
+# [agent.docker]
+# workspace_id = "project" # Must match an approved workspace grant.
+# executable = "/absolute/path/to/docker"
+# image = "example.com/agent-tools@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -13,9 +15,13 @@ from src.adapters.context.bounded import BoundedContextProvider
 from src.adapters.context.tokenizers import ConservativeTokenCounter
 from src.adapters.model.litellm import LiteLLMModelGateway
 from src.adapters.persistence.sqlite import SQLiteRunJournal
-from src.adapters.tools.catalog import ToolCatalog
+from src.adapters.skills.filesystem import FilesystemSkillProvider
+from src.adapters.tools.catalog import ToolCatalog, ToolCatalogEntry
+from src.adapters.tools.docker import DockerInvocation, DockerToolGateway
 from src.adapters.tools.execution_store import SQLiteToolExecutionStore
 from src.adapters.tools.local import LocalToolGateway
+from src.adapters.tools.mcp import MCPToolGateway
+from src.adapters.tools.mcp_client import mcp_client_factory
 from src.adapters.tools.policy import PolicyToolGateway
 from src.adapters.tools.router import ToolRouter
 from src.adapters.tools.workspace import workspace_entries
@@ -27,7 +33,7 @@ from src.core.context.skills import SkillProvider
 from src.core.execution.commands import RunLimits
 from src.core.execution.state import RunState
 from src.core.ids import Clock, EventId, IdGenerator, ProfileId, RunId, SessionId, SubmissionId
-from src.core.tools.contracts import ToolGateway
+from src.core.tools.contracts import ToolGateway, ToolSpec
 from src.service.config import LocalServiceConfig
 from src.service.control_store import SQLiteControlStore
 from src.service.facade import LocalAgentService
@@ -74,6 +80,7 @@ class ServiceDependencies:
     ids: IdGenerator | None = None
     clock: Clock | None = None
     skills: SkillProvider | None = None
+    mcp_client_factory: Callable[[object], object] | None = None
 
 
 async def create_local_service(
@@ -92,6 +99,7 @@ async def create_local_service(
         directory.mkdir(parents=True, exist_ok=True)
     store = SQLiteControlStore(paths.control_db)
     await store.open()
+    mcp_gateway: MCPToolGateway | None = None
     try:
         if config.schema_version == 1:
             config = replace(
@@ -133,9 +141,14 @@ async def create_local_service(
         entries = workspace_entries(workspace_paths)
         policy = PersistentPermissionPolicy(store, profile_id=config.profile_id)
         selected_tools = dependencies.tools
-        if entries:
+        routes: dict[str, ToolGateway] = {}
+        extra_specs: list[ToolSpec] = []
+        execution_store: SQLiteToolExecutionStore | None = None
+        if entries or config.mcp_servers or config.docker:
             execution_store = SQLiteToolExecutionStore(paths.tool_db)
             await execution_store.recover_abandoned()
+        if entries:
+            assert execution_store is not None
             local_gateway = LocalToolGateway(
                 ToolCatalog(entries),
                 execution_store,
@@ -143,10 +156,101 @@ async def create_local_service(
                 timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
             )
             guarded_gateway = PolicyToolGateway(policy, local_gateway)
-            selected_tools = ToolRouter(
-                {entry.spec.name: guarded_gateway for entry in entries},
-                fallback=dependencies.tools,
+            routes.update({entry.spec.name: guarded_gateway for entry in entries})
+        if config.mcp_servers:
+            assert execution_store is not None
+            mcp_gateway = MCPToolGateway(
+                execution_store,
+                externalizer,
+                client_factory=dependencies.mcp_client_factory or mcp_client_factory,
+                timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
             )
+            for server in config.mcp_servers:
+                await mcp_gateway.add_server(server.name, server)
+            guarded_mcp = PolicyToolGateway(policy, mcp_gateway)
+            for spec in mcp_gateway.specs:
+                if spec.name in routes or spec.name in {"read_artifact", "load_skill"}:
+                    raise ValueError(f"Duplicate tool name: {spec.name}")
+                routes[spec.name] = guarded_mcp
+                extra_specs.append(spec)
+        if config.docker:
+            assert execution_store is not None
+            docker_config = config.docker
+            workspace = next(
+                (
+                    item
+                    for item in config.workspaces
+                    if item.workspace_id == docker_config.workspace_id
+                ),
+                None,
+            )
+            if workspace is None:
+                raise ValueError("Docker workspace is not granted")
+            root = workspace.root.resolve(strict=True)
+            sensitive = (*protected_paths, config.config_path)
+            if any(path is not None and path.resolve().is_relative_to(root) for path in sensitive):
+                raise ValueError("Docker workspace contains service data")
+            spec = ToolSpec(
+                "docker_run",
+                "Run a shell command in the configured Docker image and workspace.",
+                json.dumps(
+                    {
+                        "type": "object",
+                        "properties": {
+                            "command": {"type": "string"},
+                            "cwd": {"type": "string"},
+                        },
+                        "required": ["command"],
+                        "additionalProperties": False,
+                    },
+                    separators=(",", ":"),
+                ),
+                requires_approval=True,
+                approval_scope="docker",
+                workspace_id=docker_config.workspace_id,
+            )
+            if spec.name in routes:
+                raise ValueError(f"Duplicate tool name: {spec.name}")
+
+            async def docker_invocation(arguments: dict[str, object]) -> DockerInvocation:
+                command = arguments.get("command")
+                cwd = arguments.get("cwd", ".")
+                if (
+                    set(arguments) - {"command", "cwd"}
+                    or type(command) is not str
+                    or type(cwd) is not str
+                ):
+                    raise ValueError("Docker invocation is invalid")
+                if len(command.encode("utf-8")) > 8192 or len(cwd.encode("utf-8")) > 4096:
+                    raise ValueError("Docker invocation is too large")
+                return DockerInvocation(command, cwd)
+
+            docker_gateway = DockerToolGateway(
+                ToolCatalog((ToolCatalogEntry(spec, docker_invocation, True),)),
+                execution_store,
+                externalizer,
+                docker_executable=docker_config.executable,
+                image=docker_config.image,
+                workspace_root=root,
+                protected_paths=(
+                    *(path for path in sensitive if path is not None),
+                    *(
+                        path.with_name(path.name + suffix)
+                        for path in (paths.run_db, paths.tool_db, paths.control_db)
+                        for suffix in ("-wal", "-shm", "-journal")
+                    ),
+                ),
+                timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
+            )
+            routes[spec.name] = PolicyToolGateway(policy, docker_gateway)
+            extra_specs.append(spec)
+        if routes:
+            selected_tools = ToolRouter(routes, fallback=dependencies.tools)
+        skills = dependencies.skills or (
+            FilesystemSkillProvider(config.skill_root) if config.skill_root else None
+        )
+        if skills is not None:
+            await skills.catalog(ProfileId(config.profile_id))
         counter = dependencies.token_counter or ConservativeTokenCounter()
         ids = dependencies.ids or UuidIds()
         clock = dependencies.clock or SystemClock()
@@ -169,7 +273,7 @@ async def create_local_service(
                 "local-v1",
                 ModelMessage(ModelRole.SYSTEM, config.system_prompt),
                 ModelMessage(ModelRole.USER, message),
-                tuple(entry.spec for entry in entries),
+                (*tuple(entry.spec for entry in entries), *extra_specs),
             )
 
         agent = await create_production_agent(
@@ -185,13 +289,17 @@ async def create_local_service(
             journal=journal,
             artifacts=externalizer,
             artifact_repository=repository,
-            owned_resources=(repository, externalizer),
+            owned_resources=(repository, externalizer, *((mcp_gateway,) if mcp_gateway else ())),
             observer=store,
-            skills=dependencies.skills,
+            skills=skills,
             tool_policy=policy,
         )
     except BaseException:
-        await store.close()
+        try:
+            if mcp_gateway is not None:
+                await mcp_gateway.aclose()
+        finally:
+            await store.close()
         raise
     return LocalAgentService(
         agent,
