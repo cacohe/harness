@@ -88,11 +88,25 @@ def show_configuration(
         saved_workspaces = config.workspaces
         data_root = config.paths.run_db.parent
         sources = {
-            name: source for name in (
-                "schema_version", "profile_id", "model", "api_base", "credential",
-                "host", "port", "max_request_bytes", "max_list_items",
-                "event_poll_seconds", "system_prompt", "data_root", "run_db",
-                "tool_db", "control_db", "artifact_root", "workspaces",
+            name: source
+            for name in (
+                "schema_version",
+                "profile_id",
+                "model",
+                "api_base",
+                "credential",
+                "host",
+                "port",
+                "max_request_bytes",
+                "max_list_items",
+                "event_poll_seconds",
+                "system_prompt",
+                "data_root",
+                "run_db",
+                "tool_db",
+                "control_db",
+                "artifact_root",
+                "workspaces",
             )
         }
         if config.schema_version == 1:
@@ -101,9 +115,9 @@ def show_configuration(
             saved_workspaces = _saved_grants(config)
             with ctx.obj[0].open("rb") as input_file:
                 document = tomllib.load(input_file)
-            data_root = (ctx.obj[0].absolute().parent / Path(
-                document.get("data_root", ".")
-            ).expanduser()).resolve()
+            data_root = (
+                ctx.obj[0].absolute().parent / Path(document.get("data_root", ".")).expanduser()
+            ).resolve()
             model = document.get("model", {})
             server = document.get("server", {})
             agent = document.get("agent", {})
@@ -118,9 +132,10 @@ def show_configuration(
                 ("event_poll_seconds", "event_poll_seconds" in server),
                 ("system_prompt", "system_prompt" in agent),
                 ("data_root", "data_root" in document),
-                *((name, name in paths) for name in (
-                    "run_db", "tool_db", "control_db", "artifact_root"
-                )),
+                *(
+                    (name, name in paths)
+                    for name in ("run_db", "tool_db", "control_db", "artifact_root")
+                ),
             ):
                 if not present:
                     sources[name] = "built-in default"
@@ -150,8 +165,7 @@ def show_configuration(
         }
         if origin:
             values = {
-                name: {"value": value, "origin": sources[name]}
-                for name, value in values.items()
+                name: {"value": value, "origin": sources[name]} for name, value in values.items()
             }
         _show(ctx, values)
 

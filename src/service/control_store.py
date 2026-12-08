@@ -176,7 +176,9 @@ class SQLiteControlStore:
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
             db.execute(f"SELECT {_AUDIT_COLUMNS} FROM permission_audit LIMIT 0")
             db.execute("SELECT profile_id, workspace_id, root FROM workspace_grants LIMIT 0")
-            db.execute("SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0")
+            db.execute(
+                "SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0"
+            )
 
         async with self._lock:
             if not self._opened:
@@ -193,7 +195,8 @@ class SQLiteControlStore:
         def read(db: sqlite3.Connection) -> tuple[WorkspaceConfig, ...]:
             rows = db.execute(
                 "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=? "
-                "ORDER BY workspace_id", (profile_id,)
+                "ORDER BY workspace_id",
+                (profile_id,),
             ).fetchall()
             return tuple(WorkspaceConfig(identifier, Path(root)) for identifier, root in rows)
 

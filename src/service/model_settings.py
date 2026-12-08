@@ -298,7 +298,9 @@ class CanonicalModelSettings(DesktopModelSettings):
         config = load_service_config(self.path)
         return Endpoint(config.model, config.api_base or ""), "Configuration file"
 
-    def _saved_credential(self, reference: str | None, endpoint: Endpoint) -> tuple[str | None, str]:
+    def _saved_credential(
+        self, reference: str | None, endpoint: Endpoint
+    ) -> tuple[str | None, str]:
         if reference:
             kind, _, identifier = reference.partition(":")
             if kind == "env":
@@ -308,7 +310,9 @@ class CanonicalModelSettings(DesktopModelSettings):
                 service, account = identifier.split("/", 1)
                 value = _vault().get_password(service, account)
             except Exception:
-                raise SettingsError("Unlock the system credential store to use this model.") from None
+                raise SettingsError(
+                    "Unlock the system credential store to use this model."
+                ) from None
             return value, "System credential store" if value else "Saved credential missing"
         defaults = _DEFAULTS.get(endpoint.provider)
         value = os.environ.get(defaults[0]) if defaults and not endpoint.api_base else None
@@ -327,7 +331,10 @@ class CanonicalModelSettings(DesktopModelSettings):
             defaults = _DEFAULTS.get(endpoint.provider)
             reference = f"env:{defaults[0]}" if defaults else None
         return ResolvedModel(
-            endpoint, value, source, inherit_endpoint=not bool(endpoint.api_base),
+            endpoint,
+            value,
+            source,
+            inherit_endpoint=not bool(endpoint.api_base),
             credential_ref=reference,
         )
 
@@ -350,7 +357,10 @@ class CanonicalModelSettings(DesktopModelSettings):
                 "This run's credential is unavailable. Restore it or cancel the run."
             )
         return ResolvedModel(
-            endpoint, key, source, inherit_endpoint=not bool(endpoint.api_base),
+            endpoint,
+            key,
+            source,
+            inherit_endpoint=not bool(endpoint.api_base),
             credential_ref=reference,
         )
 
@@ -366,7 +376,9 @@ class CanonicalModelSettings(DesktopModelSettings):
                     "INSERT OR IGNORE INTO run_model_bindings "
                     "(run_id, model, api_base, credential_ref) VALUES (?, ?, ?, ?)",
                     (
-                        run_id, resolved.endpoint.model, resolved.endpoint.api_base,
+                        run_id,
+                        resolved.endpoint.model,
+                        resolved.endpoint.api_base,
                         resolved.credential_ref,
                     ),
                 )
@@ -423,8 +435,9 @@ class CanonicalModelSettings(DesktopModelSettings):
         snapshot = read_configuration(self.path)
         current = Endpoint(snapshot.config.model, snapshot.config.api_base or "")
         reference = (
-            snapshot.config.credential_ref if endpoint.provider == current.provider
-            and endpoint.api_base == current.api_base else None
+            snapshot.config.credential_ref
+            if endpoint.provider == current.provider and endpoint.api_base == current.api_base
+            else None
         )
         fresh: tuple[str, str] | None = None
         if key:
@@ -432,7 +445,9 @@ class CanonicalModelSettings(DesktopModelSettings):
             try:
                 _vault().set_password(*fresh, key)
             except Exception:
-                raise SettingsError("Unlock the system credential store or use an environment key.") from None
+                raise SettingsError(
+                    "Unlock the system credential store or use an environment key."
+                ) from None
             reference = f"keyring:{fresh[0]}/{fresh[1]}"
         elif remove:
             reference = None

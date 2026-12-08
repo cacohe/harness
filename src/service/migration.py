@@ -35,9 +35,12 @@ def _desktop_row(config: LocalServiceConfig) -> tuple[str, str | None, str | Non
     if not path.exists():
         return None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_settings'"
-        ).fetchone() is None:
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_settings'"
+            ).fetchone()
+            is None
+        ):
             return None
         row = db.execute(
             "SELECT model, api_base, credential, workspaces FROM desktop_settings WHERE profile_id=?",
@@ -51,9 +54,12 @@ def _saved_grants(config: LocalServiceConfig) -> tuple[WorkspaceConfig, ...]:
     if not path.exists():
         return ()
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_grants'"
-        ).fetchone() is None:
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_grants'"
+            ).fetchone()
+            is None
+        ):
             return ()
         rows = db.execute(
             "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=? ORDER BY workspace_id",
@@ -66,8 +72,12 @@ def preview_migration(path: Path, *, workbench_path: Path | None = None) -> Migr
     config = load_service_config(path)
     if config.schema_version == 1:
         return MigrationPreview(
-            config.model, config.api_base, config.credential_ref, "config",
-            _saved_grants(config), "control",
+            config.model,
+            config.api_base,
+            config.credential_ref,
+            "config",
+            _saved_grants(config),
+            "control",
         )
     row = _desktop_row(config)
     if row is None:
@@ -84,7 +94,8 @@ def preview_migration(path: Path, *, workbench_path: Path | None = None) -> Migr
         WorkspacePaths(workspace)
     credential_ref = (
         f"keyring:agent-harness.desktop-model/{_vault_account(config, model, api_base, credential)}"
-        if credential else None
+        if credential
+        else None
     )
     selected = workbench_path or settings_file(config.profile_id)
     if selected.exists():
@@ -145,9 +156,13 @@ async def migrate_configuration(
         backup = path.with_name(f"{path.name}.bak")
         if backup.exists():
             if backup.read_bytes() != original:
-                raise ValueError("Existing configuration backup differs; resolve it before migration")
+                raise ValueError(
+                    "Existing configuration backup differs; resolve it before migration"
+                )
         else:
-            with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.backup.", delete=False) as target:
+            with NamedTemporaryFile(
+                dir=path.parent, prefix=f".{path.name}.backup.", delete=False
+            ) as target:
                 temporary_backup = Path(target.name)
                 os.chmod(temporary_backup, 0o600)
                 target.write(original)

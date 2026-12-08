@@ -185,7 +185,9 @@ def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> 
                             _validate_folder(workspace)
                             folders.append(workspace)
                         except (OSError, ValueError):
-                            notices.append("A saved folder is unavailable. Review authorized folders.")
+                            notices.append(
+                                "A saved folder is unavailable. Review authorized folders."
+                            )
         candidate = DesktopSettings(
             active.model,
             active.api_base,
@@ -276,9 +278,12 @@ def save_settings(
             if not config.paths.control_db.exists():
                 return []
             with closing(sqlite3.connect(config.paths.control_db)) as db:
-                if db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name='workspace_grants'"
-                ).fetchone() is None:
+                if (
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='workspace_grants'"
+                    ).fetchone()
+                    is None
+                ):
                     return []
                 return db.execute(
                     "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=?",
@@ -300,11 +305,13 @@ def save_settings(
             try:
                 model_settings.save(
                     Endpoint(settings.model, settings.api_base or ""),
-                    "" if (
+                    ""
+                    if (
                         settings.api_key == prior_key
                         and settings.model.partition("/")[0] == active.model.partition("/")[0]
                         and settings.api_base == active.api_base
-                    ) else settings.api_key or "",
+                    )
+                    else settings.api_key or "",
                     settings.api_key is None and active.credential_ref is not None,
                     settings.revision,
                 )

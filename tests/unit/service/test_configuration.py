@@ -9,7 +9,7 @@ def test_structured_config_uses_one_data_root_and_explicit_credential_reference(
     source = tmp_path / "config.toml"
     source.write_text(
         'schema_version = 1\nprofile_id = "personal"\ndata_root = "data"\n'
-        '[server]\nport = 9123\n'
+        "[server]\nport = 9123\n"
         '[model]\nname = "openai/gpt-4o-mini"\ncredential = "env:OPENAI_API_KEY"\n'
         '[agent]\nsystem_prompt = "Review code carefully."\n',
         encoding="utf-8",
@@ -48,7 +48,7 @@ def test_structured_config_rejects_inline_secret_and_workspace_grants(tmp_path):
 @pytest.mark.parametrize(
     "field",
     [
-        'api_base = 12',
+        "api_base = 12",
         'api_base = "https://user:pass@example.com"',
         'credential = "env:9INVALID"',
         'credential = "keyring:missing-account"',
@@ -69,8 +69,7 @@ def test_model_update_preserves_comments_and_rejects_stale_revision(tmp_path):
 
     source = tmp_path / "config.toml"
     source.write_text(
-        '# My local settings\nschema_version = 1\n'
-        '[model]\nname = "openai/old" # chosen model\n',
+        '# My local settings\nschema_version = 1\n[model]\nname = "openai/old" # chosen model\n',
         encoding="utf-8",
     )
     before = read_configuration(source)

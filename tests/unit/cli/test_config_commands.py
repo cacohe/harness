@@ -13,7 +13,9 @@ def test_config_show_reports_effective_values_and_their_source(tmp_path):
         '[model]\nname = "openai/test"\ncredential = "env:OPENAI_API_KEY"\n',
         encoding="utf-8",
     )
-    result = CliRunner().invoke(app, ["--json", "--config", str(source), "config", "show", "--origin"])
+    result = CliRunner().invoke(
+        app, ["--json", "--config", str(source), "config", "show", "--origin"]
+    )
     assert result.exit_code == 0, result.exception
     values = json.loads(result.output)
     assert values["model"]["value"] == "openai/test"
@@ -37,7 +39,7 @@ def test_config_show_includes_limits_prompt_and_storage_path_origins(tmp_path):
     source = tmp_path / "config.toml"
     source.write_text(
         'schema_version = 1\ndata_root = "data"\n'
-        '[server]\nmax_list_items = 64\n'
+        "[server]\nmax_list_items = 64\n"
         '[model]\nname = "openai/test"\n'
         '[agent]\nsystem_prompt = "Review code."\n'
         '[paths]\nrun_db = "runs.db"\n'
@@ -96,9 +98,7 @@ def test_workspace_cli_uses_control_database_for_structured_config(tmp_path):
         app, ["--json", "--config", str(source), "config", "show", "--origin"]
     )
     effective = json.loads(shown.output)
-    assert effective["workspaces"]["value"] == [
-        {"workspace_id": "project", "root": str(root)}
-    ]
+    assert effective["workspaces"]["value"] == [{"workspace_id": "project", "root": str(root)}]
     assert effective["workspaces"]["origin"] == str(tmp_path / "control.db")
     assert effective["port"]["origin"] == "built-in default"
     assert "workspaces" not in source.read_text()

@@ -143,9 +143,10 @@ class LocalServiceConfig:
                 raise ValueError("Invalid credential reference")
             if source == "env" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", identifier) is None:
                 raise ValueError("Invalid credential reference")
-            if source == "keyring" and re.fullmatch(
-                r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", identifier
-            ) is None:
+            if (
+                source == "keyring"
+                and re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", identifier) is None
+            ):
                 raise ValueError("Invalid credential reference")
         if self.api_base is not None:
             if type(self.api_base) is not str or len(self.api_base) > 2048:
@@ -166,7 +167,8 @@ class LocalServiceConfig:
                 or any(ord(char) <= 32 for char in self.api_base)
                 or not (
                     url.scheme == "https"
-                    or url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+                    or url.scheme == "http"
+                    and url.hostname in {"localhost", "127.0.0.1", "::1"}
                 )
             ):
                 raise ValueError("Invalid API base URL")
@@ -210,7 +212,15 @@ def load_service_config(path: Path) -> LocalServiceConfig:
 def _load_structured_config(path: Path, data: dict[str, object]) -> LocalServiceConfig:
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("Unsupported configuration schema version")
-    if set(data) - {"schema_version", "profile_id", "data_root", "server", "model", "agent", "paths"}:
+    if set(data) - {
+        "schema_version",
+        "profile_id",
+        "data_root",
+        "server",
+        "model",
+        "agent",
+        "paths",
+    }:
         raise ValueError("Unknown configuration key")
     model = data.get("model")
     server = data.get("server", {})

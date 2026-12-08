@@ -16,10 +16,13 @@ def test_run_recovers_original_model_route_after_settings_change(
     from src.service.model_settings import CanonicalModelSettings
 
     source = tmp_path / "config.toml"
-    source.write_text(f'schema_version = 1\n[model]\nname = "{original_model}"\n'
-                      'api_base = "https://old.example/v1"\n'
-                      'credential = "env:OLD_MODEL_KEY"\n')
+    source.write_text(
+        f'schema_version = 1\n[model]\nname = "{original_model}"\n'
+        'api_base = "https://old.example/v1"\n'
+        'credential = "env:OLD_MODEL_KEY"\n'
+    )
     monkeypatch.setenv("OLD_MODEL_KEY", "old-secret")
+
     async def scenario():
         control = SQLiteControlStore(tmp_path / "control.db")
         await control.open()
@@ -37,9 +40,9 @@ def test_run_recovers_original_model_route_after_settings_change(
             assert resolved.key == "old-secret"
         monkeypatch.delenv("OLD_MODEL_KEY")
         with pytest.raises(ValueError, match="credential"):
-            async with CanonicalModelSettings(
-                source, binding_db=tmp_path / "control.db"
-            ).operation("run-original"):
+            async with CanonicalModelSettings(source, binding_db=tmp_path / "control.db").operation(
+                "run-original"
+            ):
                 pass
 
     asyncio.run(scenario())
@@ -51,8 +54,7 @@ def test_model_settings_share_canonical_toml_and_refuse_stale_edits(tmp_path, mo
 
     source = tmp_path / "config.toml"
     source.write_text(
-        'schema_version = 1\n[model]\nname = "openai/old"\n'
-        'credential = "env:OPENAI_API_KEY"\n',
+        'schema_version = 1\n[model]\nname = "openai/old"\ncredential = "env:OPENAI_API_KEY"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
@@ -89,8 +91,12 @@ def test_saved_key_is_referenced_in_toml_and_scoped_to_route(tmp_path, monkeypat
     source = tmp_path / "config.toml"
     source.write_text('schema_version = 1\n[model]\nname = "openai/old"\n')
     settings = CanonicalModelSettings(source)
-    settings.save(Endpoint.parse("openai/new", "https://model.example/v1"), "private", False,
-                  settings.view()["revision"])
+    settings.save(
+        Endpoint.parse("openai/new", "https://model.example/v1"),
+        "private",
+        False,
+        settings.view()["revision"],
+    )
     assert "private" not in source.read_text()
     assert load_service_config(source).credential_ref.startswith("keyring:")
     assert settings.active_preferences()[0].key == "private"

@@ -15,8 +15,7 @@ def test_migration_previews_precedence_then_moves_model_and_grants_once(tmp_path
     native.mkdir()
     source = tmp_path / "harness.toml"
     source.write_text(
-        'model = "openai/toml"\n'
-        '[[workspaces]]\nworkspace_id = "old"\nroot = "toml-project"\n',
+        'model = "openai/toml"\n[[workspaces]]\nworkspace_id = "old"\nroot = "toml-project"\n',
         encoding="utf-8",
     )
     legacy = load_service_config(source)

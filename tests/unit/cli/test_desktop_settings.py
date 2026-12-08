@@ -62,8 +62,7 @@ def test_canonical_desktop_settings_write_toml_and_workspace_grants(tmp_path, mo
 
     source = tmp_path / "config.toml"
     source.write_text(
-        'schema_version = 1\n[model]\nname = "openai/old"\n'
-        'credential = "env:OPENAI_API_KEY"\n'
+        'schema_version = 1\n[model]\nname = "openai/old"\ncredential = "env:OPENAI_API_KEY"\n'
     )
     monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
     config = load_service_config(source)
@@ -73,7 +72,10 @@ def test_canonical_desktop_settings_write_toml_and_workspace_grants(tmp_path, mo
     assert original.model == "openai/old"
     assert original.api_key == "environment-key"
     updated = DesktopSettings(
-        "openai/new", None, original.api_key, (WorkspaceConfig("project", root),),
+        "openai/new",
+        None,
+        original.api_key,
+        (WorkspaceConfig("project", root),),
         revision=original.revision,
     )
     save_settings(config, updated)
@@ -378,8 +380,9 @@ def test_canonical_desktop_repair_for_missing_credential(tmp_path, monkeypatch):
     from src.service.config import load_service_config
 
     source = tmp_path / "config.toml"
-    source.write_text('schema_version = 1\n[model]\nname = "openai/test"\n'
-                      'credential = "env:MISSING_TEST_KEY"\n')
+    source.write_text(
+        'schema_version = 1\n[model]\nname = "openai/test"\ncredential = "env:MISSING_TEST_KEY"\n'
+    )
     monkeypatch.delenv("MISSING_TEST_KEY", raising=False)
     config = load_service_config(source)
     with pytest.raises(desktop.SettingsRepairNeeded) as error:
@@ -412,9 +415,11 @@ def test_canonical_desktop_keeps_key_when_endpoint_changes(tmp_path, monkeypatch
     monkeypatch.setattr(model_settings, "_vault", Store)
     monkeypatch.setenv("TEST_PROVIDER_KEY", "same-key")
     source = tmp_path / "config.toml"
-    source.write_text('schema_version = 1\n[model]\nname = "openai/old"\n'
-                      'api_base = "https://old.example/v1"\n'
-                      'credential = "env:TEST_PROVIDER_KEY"\n')
+    source.write_text(
+        'schema_version = 1\n[model]\nname = "openai/old"\n'
+        'api_base = "https://old.example/v1"\n'
+        'credential = "env:TEST_PROVIDER_KEY"\n'
+    )
     config = load_service_config(source)
     initial = desktop.load_settings(config)
     desktop.save_settings(config, replace(initial, api_base="https://new.example/v1"))
