@@ -13,7 +13,7 @@ credential = "env:OPENAI_API_KEY" # An environment variable, never the key itsel
 [agent]
 system_prompt = "You are a personal assistant. Ask when a request is unclear."
 
-# Optional capabilities shared by CLI, Web, and desktop. Create this directory first.
+# Optional capabilities shared by CLI, the local API, and desktop. Create this directory first.
 # skills_root = "./skills"
 #
 # [[agent.mcp_servers]]

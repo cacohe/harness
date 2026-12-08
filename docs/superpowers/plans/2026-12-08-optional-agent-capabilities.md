@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 让 CLI、Web 和桌面端通过统一服务配置调用 Skills、MCP 和 Docker。
+**Goal:** 让 CLI、桌面工作台和本地 API 通过统一服务配置调用 Skills、MCP 和 Docker。
 
 **Architecture:** 在新版 TOML 配置中声明可选能力，由 `create_local_service` 统一组装。MCP 通过官方 SDK 连接，已有 gateway 负责发现后的执行；Docker 使用现有 gateway，所有新增工具同时进入模型请求、路由和持久权限策略。
 
@@ -58,12 +58,12 @@
 - [ ] 组装三个能力并合并目录、执行网关与权限分类；处理关闭和失败路径，使测试通过。
 - [ ] 运行服务与权限测试、ruff 与 mypy，提交。
 
-### Task 4: 三入口与文档验收
+### Task 4: 服务入口与文档验收
 
 **Files:** `docs/local-agent.md`、`README.zh-CN.md`、`harness.example.toml`、`tests/integration/test_shared_config_entrypoints.py`
 
-**Interfaces:** 三入口加载同一 TOML 与已授权工作区；不增设能力管理 UI。
+**Interfaces:** 独立服务和桌面模式加载同一 TOML 与已授权工作区；CLI 使用本地 API，不增设能力管理 UI。
 
 - [ ] 先扩展入口测试，验证独立服务与桌面模式读取同一能力配置，并确认失败。
 - [ ] 补充用户配置样例与操作文档，使测试通过。
-- [ ] 运行完整 Python 测试、mypy、ruff、Web 检查，提交并复核 diff。
+- [ ] 运行完整 Python 测试、mypy、ruff、桌面 UI 检查，提交并复核 diff。

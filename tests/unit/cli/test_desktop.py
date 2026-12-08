@@ -27,14 +27,15 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
         parsed = urlsplit(url)
         origin = f"{parsed.scheme}://{parsed.netloc}"
         assert origin == "http://127.0.0.1:8765"
-        assert parsed.query == "desktop=1"
+        assert parsed.path == "/desktop"
+        assert parsed.query == ""
         grant = parse_qs(parsed.fragment)["bootstrap"][0]
         granted.append(grant)
 
         transport = httpx.ASGITransport(app=servers[0].config.app)
         async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
             exchange = await client.post(
-                "/v1/browser-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
+                "/v1/desktop-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
             )
             assert exchange.status_code == 200
             headers = {"Origin": origin, "Authorization": f"Bearer {exchange.json()['token']}"}
@@ -42,7 +43,7 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
             assert created.status_code == 201
             assert created.json()["profile_id"] == "desktop-test"
             replay = await client.post(
-                "/v1/browser-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
+                "/v1/desktop-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
             )
             assert replay.status_code == 401
 
@@ -189,7 +190,7 @@ def test_reconnects_same_service_with_a_new_grant_and_retires_prior_session(tmp_
                 assert denied.status_code == 401
             grant = parse_qs(urlsplit(url).fragment)["bootstrap"][0]
             exchanged = await client.post(
-                "/v1/browser-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
+                "/v1/desktop-sessions/exchange", headers={"Origin": origin}, json={"grant": grant}
             )
             exchanged.raise_for_status()
             sessions.append(

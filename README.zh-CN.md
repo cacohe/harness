@@ -26,6 +26,8 @@ Core 不选择模型、数据库或工作目录，Harness 也不会自动加载 
 [单机服务指南](docs/local-agent.md)。
 
 桌面预览版支持模型配置、项目选择和窗口内审批，见[桌面使用指南](docs/local-agent.md#桌面预览版)。
+工作台前端源码位于 `desktop/ui`，打包资源位于 `src/desktop/ui_dist`。
+`harness serve` 只提供本地 API，不提供独立浏览器入口。
 
 ## 异步 API 与显式组合
 
@@ -122,7 +124,7 @@ CAS 原子提交。外层循环由 application runtime 驱动，受以下边界�
 
 本地服务现可通过 `[agent] skills_root` 注入文件系统 Skills；同一配置也支持
 `[[agent.mcp_servers]]` 的 stdio/HTTP MCP 工具，以及 `[agent.docker]` 的受限容器工具。
-CLI、Web 和桌面端共用这些能力。配置格式与审批流程见[本地使用指南](docs/local-agent.md#可选的-skillsmcp-与-docker)。
+CLI、桌面工作台和本地 API 共用这些能力。配置格式与审批流程见[本地使用指南](docs/local-agent.md#可选的-skillsmcp-与-docker)。
 
 两个 composition factory 都接受可选 `SkillProvider`。配置后，每次模型决策会收到一个有界、确定性
 的 catalog SYSTEM message，其中仅包含每个 Skill 的 `name`、`description` 和 `version`，同时暴露保留

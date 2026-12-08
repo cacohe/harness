@@ -2,7 +2,7 @@
 
 ## 目标
 
-用户通过同一份本地配置显式启用 Skills、MCP 和 Docker。`harness serve`、浏览器 Web 和 `harness desktop` 均调用同一个 `create_local_service`，因此相同配置与工作区授权产生相同的模型可见能力。缺省配置不启动这些适配器。
+用户通过同一份本地配置显式启用 Skills、MCP 和 Docker。`harness serve`、CLI 和 `harness desktop` 使用同一个 `create_local_service`，因此相同配置与工作区授权产生相同的模型可见能力。独立浏览器入口已移除。缺省配置不启动这些适配器。
 
 ## 方案
 
@@ -21,4 +21,4 @@ MCP 和 Docker 工具都需要审批；用户可针对精确参数记住许可�
 
 ## 验收
 
-配置解析拒绝无效路径、URL、重复名称和不安全工作区。集成测试验证三个启动路径使用同一组合根、模型能看到新增工具、审批后能够派发、默认目录不变、失败时释放 MCP 连接。真实 MCP stdio/HTTP 客户端和 Docker 工具目录分别有边界测试。运行完整 Python 检查与已有 Web 检查。
+配置解析拒绝无效路径、URL、重复名称和不安全工作区。集成测试验证独立服务和桌面模式使用同一组合根，CLI 经由本地 API 调用；模型能看到新增工具、审批后能够派发、默认目录不变、失败时释放 MCP 连接。真实 MCP stdio/HTTP 客户端和 Docker 工具目录分别有边界测试。运行完整 Python 检查与桌面 UI 检查。
