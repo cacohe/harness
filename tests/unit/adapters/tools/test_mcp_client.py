@@ -4,6 +4,7 @@ import asyncio
 import socket
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from src.service.capability_config import MCPServerConfig
@@ -97,5 +98,28 @@ def test_mcp_client_rejects_missing_secret_reference(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="environment"):
             async with mcp_client_factory(source):
                 pass
+
+    asyncio.run(scenario())
+
+
+def test_mcp_client_rejects_unbounded_empty_catalog_pages():
+    from src.adapters.tools.mcp_client import mcp_client_factory
+
+    class Session:
+        calls = 0
+
+        async def list_tools(self, *, cursor):
+            self.calls += 1
+            return SimpleNamespace(tools=(), nextCursor=str(self.calls))
+
+    async def scenario():
+        client = mcp_client_factory(
+            MCPServerConfig("remote", "http", url="https://example.com/mcp")
+        )
+        session = Session()
+        client._session = session
+        with pytest.raises(ValueError, match="too many pages"):
+            await client.list_tools()
+        assert session.calls == 128
 
     asyncio.run(scenario())

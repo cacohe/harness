@@ -114,7 +114,28 @@ SSE 传递已经落库的状态事件。客户端按事件 ID 续读，并通过
 当前单机版本包含会话聊天、运行控制、产物读取、持久权限/审计，以及显式工作区内的
 文件、搜索、补丁、Git 状态和 Native 命令工具。Web UI 已提供会话列表、对话历史、
 消息提交、运行状态、取消及审批操作；产物导出和权限/审计管理仍可使用 CLI。
-长期记忆、独立任务队列、删除历史数据及 Web/MCP 工具尚未提供。
+长期记忆、独立任务队列、删除历史数据及通用 Web 浏览工具尚未提供。
+
+### 可选的 Skills、MCP 与 Docker
+
+三个入口共用本地服务配置和 Agent 组合。编辑 `harness.toml` 的 `[agent]`，按需设置
+`skills_root`、`[[agent.mcp_servers]]` 和 `[agent.docker]`；完整示例见
+[`harness.example.toml`](../harness.example.toml)。更改后重启本地服务或桌面端。
+
+`skills_root` 指向已有目录，每个直接子目录为一个 Skill，包含 `SKILL.md`。
+配置后模型会收到 Skill 目录，并可调用 `load_skill` 激活内容。
+
+MCP 可使用 `stdio`（绝对路径 `command`、可选 `args` 和环境变量映射）或
+`http`（HTTPS URL，或本机 HTTP URL）。HTTP 的 `authorization_env` 从服务进程环境
+读取 Bearer token。服务启动时连接服务器、发现工具，并将它们作为
+`服务器名__工具名` 提供给模型；每次调用经过现有权限审批和审计。服务器不可达或工具
+命名冲突会导致启动失败。
+
+Docker 需配置绝对路径 `executable`、带 SHA-256 摘要的 `image`，以及一个已授权
+工作区的 `workspace_id`。模型可调用 `docker_run`，传入 `command` 和可选的工作区
+相对路径 `cwd`。每次执行先审批；容器禁用网络，并限制 CPU、内存和进程数。不要把
+Harness 的配置、数据库或产物目录放进该工作区。桌面端的工作区授权可在项目设置中添加；
+独立服务可使用 `harness workspace add`。配置文件不保存 MCP token。
 
 ## 桌面预览版
 

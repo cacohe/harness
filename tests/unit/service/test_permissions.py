@@ -28,6 +28,42 @@ def target(*, resource=None, command_family=None):
     )
 
 
+def test_optional_tools_require_exact_argument_approval():
+    for name, scope, workspace, family in (
+        ("remote__echo", "execute", "mcp-" + "a" * 64, "remote"),
+        ("remote__file_read", "execute", "mcp-" + "a" * 64, "remote"),
+        ("remote__run_command", "execute", "mcp-" + "a" * 64, "remote"),
+        ("docker_run", "docker", "project", "docker"),
+    ):
+        first = classify_policy_input(
+            ToolPolicyInput(
+                ProfileId("profile"),
+                SessionId("session"),
+                RunId("run"),
+                "call",
+                name,
+                '{"command":"pwd"}',
+                scope,
+                workspace,
+            )
+        )
+        other = classify_policy_input(
+            ToolPolicyInput(
+                ProfileId("profile"),
+                SessionId("session"),
+                RunId("run"),
+                "call",
+                name,
+                '{"command":"whoami"}',
+                scope,
+                workspace,
+            )
+        )
+        assert first.operation is OperationClass.COMMAND
+        assert first.command_family == family
+        assert first.command_digest != other.command_digest
+
+
 def rule(
     identifier,
     effect,

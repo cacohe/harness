@@ -59,6 +59,10 @@ class _Server:
 class MCPToolGateway(LocalToolGateway):
     """Atomic generation-bound MCP catalog plus the durable local gateway contract."""
 
+    @property
+    def specs(self) -> tuple[ToolSpec, ...]:
+        return self._dynamic_catalog.specs
+
     def __init__(
         self,
         store: ToolExecutionStore,

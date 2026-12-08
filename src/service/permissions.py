@@ -327,7 +327,16 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
         raise ValueError("Tool arguments are invalid")
     name = value.name
     base_name = name.rsplit("__", 1)[-1]
-    if base_name in {"file_read", "directory_list"}:
+    if (name == "docker_run" and value.approval_scope == "docker") or (
+        value.approval_scope == "execute" and value.workspace_id.startswith("mcp-") and "__" in name
+    ):
+        resource = None
+        operation = OperationClass.COMMAND
+        family = "docker" if name == "docker_run" else name.split("__", 1)[0].casefold()
+        if not _COMMAND_FAMILY.fullmatch(family):
+            raise ValueError("Command family is invalid")
+        digest = _arguments_digest(arguments)
+    elif base_name in {"file_read", "directory_list"}:
         resource = _argument_resource(arguments, required=True)
         operation = OperationClass.READ
         family = None
@@ -363,16 +372,15 @@ def classify_policy_input(value: ToolPolicyInput) -> PolicyTarget:
             raise ValueError("Command family is invalid")
         resource = None
         operation = OperationClass.COMMAND
-        canonical = json.dumps(
-            arguments,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        digest = _arguments_digest(arguments)
     else:
         raise ValueError("Tool is unclassified")
     return PolicyTarget(name, operation, value.workspace_id, resource, family, digest)
+
+
+def _arguments_digest(arguments: dict[object, object]) -> str:
+    canonical = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _argument_resource(arguments: dict[object, object], *, required: bool) -> str | None:

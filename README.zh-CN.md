@@ -120,6 +120,10 @@ CAS 原子提交。外层循环由 application runtime 驱动，受以下边界�
 
 ## 渐进式 Skills
 
+本地服务现可通过 `[agent] skills_root` 注入文件系统 Skills；同一配置也支持
+`[[agent.mcp_servers]]` 的 stdio/HTTP MCP 工具，以及 `[agent.docker]` 的受限容器工具。
+CLI、Web 和桌面端共用这些能力。配置格式与审批流程见[本地使用指南](docs/local-agent.md#可选的-skillsmcp-与-docker)。
+
 两个 composition factory 都接受可选 `SkillProvider`。配置后，每次模型决策会收到一个有界、确定性
 的 catalog SYSTEM message，其中仅包含每个 Skill 的 `name`、`description` 和 `version`，同时暴露保留
 工具 `load_skill`。模型只能选择经过验证的逻辑名称；该保留调用由 Core 处理，绝不会转发给普通

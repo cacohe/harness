@@ -30,7 +30,7 @@ _BASE_ENV = frozenset(
 )
 
 
-def mcp_client_factory(source: MCPServerConfig) -> _MCPClient:
+def mcp_client_factory(source: object) -> _MCPClient:
     if type(source) is not MCPServerConfig:
         raise ValueError("MCP source is invalid")
     return _MCPClient(source)
@@ -102,7 +102,11 @@ class _MCPClient:
         tools: list[dict[str, Any]] = []
         cursor: str | None = None
         seen: set[str] = set()
+        pages = 0
         while True:
+            pages += 1
+            if pages > 128:
+                raise ValueError("MCP tool catalog has too many pages")
             page = await session.list_tools(cursor=cursor)
             tools.extend(tool.model_dump(by_alias=True, mode="json") for tool in page.tools)
             if len(tools) > 128:
