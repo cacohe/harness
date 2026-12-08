@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -117,11 +120,22 @@ def test_service_injects_mcp_tool_and_dispatches_only_after_approval(tmp_path):
             waiting = await service.submit(session.session_id, "echo", "submission")
             assert waiting.status.value == "waiting_approval"
             assert client.calls == []
+            target_digest = sha256(b'{"message":"hi"}').hexdigest()
             result = await service.decide(
                 session.session_id, waiting.run_id.value, "mcp-call", True
             )
             assert result.final_text == "done"
             assert client.calls == [("echo", {"message": "hi"})]
+            audit = await service.store.list_audit("default", limit=20)
+            assert {item.category for item in audit} >= {"decision", "dispatch", "outcome.success"}
+            assert (
+                len({item.argument_digest for item in audit if item.tool_name == "remote__echo"})
+                == 1
+            )
+            assert (
+                next(item.argument_digest for item in audit if item.tool_name == "remote__echo")
+                == target_digest
+            )
         finally:
             await service.close()
         assert client.closed
@@ -177,6 +191,16 @@ def test_service_injects_docker_tool_and_dispatches_only_after_approval(tmp_path
             )
             assert result.final_text == "done"
             assert invocations == [("pwd", ".")]
+            audit = await service.store.list_audit("default", limit=20)
+            docker_audit = [item for item in audit if item.tool_name == "docker_run"]
+            assert {item.category for item in docker_audit} >= {
+                "decision",
+                "dispatch",
+                "outcome.success",
+            }
+            assert {item.argument_digest for item in docker_audit} == {
+                sha256(b'{"command":"pwd","cwd":"."}').hexdigest()
+            }
         finally:
             await service.close()
 
@@ -238,6 +262,11 @@ def test_later_deny_rule_blocks_approved_mcp_dispatch(tmp_path):
             )
             assert result.final_text == "done"
             assert client.calls == []
+            audit = await service.store.list_audit("default", limit=20)
+            assert "dispatch.denied" in {item.category for item in audit}
+            assert {item.argument_digest for item in audit if item.tool_name == "remote__echo"} == {
+                target.command_digest
+            }
         finally:
             await service.close()
 
@@ -249,6 +278,33 @@ def test_service_rejects_docker_mount_containing_its_data(tmp_path):
         tmp_path,
         workspaces=(WorkspaceConfig("project", tmp_path.resolve()),),
         docker=DockerConfig("project", Path(sys.executable), "example.com/tool@sha256:" + "a" * 64),
+    )
+
+    async def scenario():
+        with pytest.raises(ValueError, match="Docker workspace"):
+            await create_local_service(config)
+
+    asyncio.run(scenario())
+
+
+def test_service_rejects_docker_mount_with_hardlink_to_config(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config_path = tmp_path / "config.toml"
+    config_path.write_text("private")
+    try:
+        os.link(config_path, workspace / "config-alias.toml")
+    except OSError:
+        pytest.skip("Filesystem does not support hard links")
+    config = replace(
+        _config(
+            tmp_path,
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+            docker=DockerConfig(
+                "project", Path(sys.executable), "example.com/tool@sha256:" + "a" * 64
+            ),
+        ),
+        config_path=config_path,
     )
 
     async def scenario():

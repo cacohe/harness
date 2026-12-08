@@ -207,6 +207,7 @@ def test_policy_redacts_arguments_paths_content_and_environment_from_audit(tmp_p
         rendered = repr(audit)
         assert audit.operation is OperationClass.COMMAND
         assert audit.command_family == "python"
+        assert audit.argument_digest is not None and len(audit.argument_digest) == 64
         assert secret not in rendered
         assert "private/project" not in rendered
         assert "API_TOKEN" not in rendered

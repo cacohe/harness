@@ -131,7 +131,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (8,)
+            assert db.execute("PRAGMA user_version").fetchone() == (9,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -175,7 +175,7 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
         assert await store.list_rules("default", limit=10) == ()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (8,)
+            assert db.execute("PRAGMA user_version").fetchone() == (9,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
             assert (
@@ -206,7 +206,7 @@ def test_control_store_migrates_v6_without_losing_run_bindings(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (8,)
+            assert db.execute("PRAGMA user_version").fetchone() == (9,)
             assert db.execute(
                 "SELECT model, credential_ref FROM run_model_bindings WHERE run_id='active-run'"
             ).fetchone() == ("openai/old", "env:OLD_KEY")
@@ -236,10 +236,60 @@ def test_control_store_keeps_v7_pending_credentials_unowned(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (8,)
+            assert db.execute("PRAGMA user_version").fetchone() == (9,)
             assert db.execute(
                 "SELECT credential_ref, owner_config_path, owner_profile_id "
                 "FROM pending_keyring_deletions"
             ).fetchone() == ("keyring:agent-harness.model/old", None, None)
+
+    asyncio.run(scenario())
+
+
+def test_control_store_migrates_v8_audit_without_losing_history(tmp_path):
+    from src.core.tools.policy import PolicyEffect
+    from src.service.control_store import SQLiteControlStore
+    from src.service.permissions import OperationClass, PermissionAudit
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.close()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("ALTER TABLE permission_audit DROP COLUMN argument_digest")
+            db.execute("PRAGMA user_version = 8")
+            db.execute(
+                """INSERT INTO permission_audit (
+                    audit_id, profile_id, session_id, run_id, tool_call_id, effect,
+                    operation, tool_name, workspace_id, category, created_at
+                ) VALUES ('old', 'default', 'session', 'run', 'call', 'ask',
+                    'command', 'run_command', 'project', 'decision', '2026-11-28T00:00:00Z')"""
+            )
+        await store.open()
+        old = (await store.list_audit("default", limit=10))[0]
+        assert old.argument_digest is None
+        await store.append_audit(
+            PermissionAudit(
+                "new",
+                "default",
+                "session",
+                "run",
+                "second",
+                PolicyEffect.ALLOW,
+                OperationClass.COMMAND,
+                "docker_run",
+                "project",
+                "2026-12-08T00:00:00Z",
+                argument_digest="a" * 64,
+            )
+        )
+        audit = await store.list_audit("default", limit=10)
+        assert {item.audit_id: item.argument_digest for item in audit} == {
+            "new": "a" * 64,
+            "old": None,
+        }
+        await store.close()
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (9,)
 
     asyncio.run(scenario())

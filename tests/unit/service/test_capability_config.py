@@ -1,3 +1,4 @@
+import json
 import sys
 
 import pytest
@@ -12,12 +13,12 @@ def test_structured_config_accepts_explicit_optional_capabilities(tmp_path):
         'schema_version = 1\n[model]\nname = "openai/test"\n'
         '[agent]\nskills_root = "skills"\n'
         '[[agent.mcp_servers]]\nname = "local"\ntransport = "stdio"\n'
-        f'command = "{sys.executable}"\nargs = ["server.py"]\n'
+        f'command = {json.dumps(sys.executable)}\nargs = ["server.py"]\n'
         'env = { API_KEY = "MCP_API_KEY" }\n'
         '[[agent.mcp_servers]]\nname = "remote"\ntransport = "http"\n'
         'url = "https://example.com/mcp"\nauthorization_env = "MCP_TOKEN"\n'
         '[agent.docker]\nworkspace_id = "project"\n'
-        f'executable = "{sys.executable}"\n'
+        f"executable = {json.dumps(sys.executable)}\n"
         'image = "example.com/tool@sha256:' + "a" * 64 + '"\n',
         encoding="utf-8",
     )

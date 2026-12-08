@@ -136,6 +136,8 @@ Docker 需配置绝对路径 `executable`、带 SHA-256 摘要的 `image`，以�
 相对路径 `cwd`。每次执行先审批；容器禁用网络，并限制 CPU、内存和进程数。不要把
 Harness 的配置、数据库或产物目录放进该工作区。桌面端的工作区授权可在项目设置中添加；
 独立服务可使用 `harness workspace add`。配置文件不保存 MCP token。
+为了防止容器通过文件别名读取工作区外的数据，指向 Harness 配置或数据的硬链接，
+以及 Windows reparse point 会被拒绝；服务启动及每次执行前都会检查挂载目录。
 
 ## 桌面预览版
 

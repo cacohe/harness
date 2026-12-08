@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 
 import httpx
@@ -31,7 +32,7 @@ def test_configured_capabilities_reach_both_service_entrypoints(tmp_path, monkey
         '[agent]\nskills_root = "skills"\n[[agent.mcp_servers]]\n'
         'name = "remote"\ntransport = "http"\nurl = "https://example.com/mcp"\n'
         '[agent.docker]\nworkspace_id = "project"\n'
-        f"executable = '{sys.executable}'\n"
+        f"executable = {json.dumps(sys.executable)}\n"
         f'image = "example.com/tool@sha256:{digest}"\n'
     )
 

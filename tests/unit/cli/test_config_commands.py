@@ -35,7 +35,7 @@ def test_config_show_lists_optional_capabilities_without_secret_values(tmp_path)
         '[[agent.mcp_servers]]\nname = "remote"\ntransport = "http"\n'
         'url = "https://example.com/mcp"\nauthorization_env = "MCP_TOKEN"\n'
         '[agent.docker]\nworkspace_id = "project"\n'
-        f'executable = "{sys.executable}"\n'
+        f"executable = {json.dumps(sys.executable)}\n"
         'image = "example.com/tool@sha256:' + "a" * 64 + '"\n'
     )
 

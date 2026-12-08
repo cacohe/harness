@@ -90,7 +90,7 @@ def test_tool_batch_projection_discards_arguments_inline_results_and_failure_det
             },
             {
                 "tool_call_id": "external",
-                "name": "search",
+                "name": "mcp__files__search",
                 "status": "succeeded",
                 "summary": "bounded result summary",
                 "artifact_ids": [artifact_id],

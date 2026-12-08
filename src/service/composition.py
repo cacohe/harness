@@ -232,6 +232,14 @@ async def create_local_service(
                 docker_executable=docker_config.executable,
                 image=docker_config.image,
                 workspace_root=root,
+                protected_paths=(
+                    *(path for path in sensitive if path is not None),
+                    *(
+                        path.with_name(path.name + suffix)
+                        for path in (paths.run_db, paths.tool_db, paths.control_db)
+                        for suffix in ("-wal", "-shm", "-journal")
+                    ),
+                ),
                 timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
             )
             routes[spec.name] = PolicyToolGateway(policy, docker_gateway)

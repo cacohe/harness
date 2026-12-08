@@ -7,6 +7,35 @@ on:
     branches: [main]
 
 jobs:
+  windows-capabilities:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: ".python-version"
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Test cross-platform capabilities
+        run: >-
+          uv run --locked python -m pytest -q
+          tests/unit/service/test_capability_config.py
+          tests/unit/cli/test_config_commands.py
+          tests/unit/service/test_serialization.py
+          tests/unit/service/test_control_store.py
+          tests/integration/test_optional_capabilities.py
+          tests/integration/test_shared_config_entrypoints.py
+
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 30
