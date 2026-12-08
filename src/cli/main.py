@@ -101,6 +101,9 @@ def show_configuration(
                 "max_list_items",
                 "event_poll_seconds",
                 "system_prompt",
+                "skills_root",
+                "mcp_servers",
+                "docker",
                 "data_root",
                 "run_db",
                 "tool_db",
@@ -131,6 +134,9 @@ def show_configuration(
                 ("max_list_items", "max_list_items" in server),
                 ("event_poll_seconds", "event_poll_seconds" in server),
                 ("system_prompt", "system_prompt" in agent),
+                ("skills_root", "skills_root" in agent),
+                ("mcp_servers", "mcp_servers" in agent),
+                ("docker", "docker" in agent),
                 ("data_root", "data_root" in document),
                 *(
                     (name, name in paths)
@@ -153,6 +159,20 @@ def show_configuration(
             "max_list_items": config.max_list_items,
             "event_poll_seconds": config.event_poll_seconds,
             "system_prompt": config.system_prompt,
+            "skills_root": str(config.skill_root) if config.skill_root is not None else None,
+            "mcp_servers": [
+                {
+                    "name": item.name,
+                    "transport": item.transport,
+                    **({"url": item.url} if item.url is not None else {}),
+                }
+                for item in config.mcp_servers
+            ],
+            "docker": (
+                {"workspace_id": config.docker.workspace_id, "image": config.docker.image}
+                if config.docker is not None
+                else None
+            ),
             "data_root": str(data_root),
             "run_db": str(config.paths.run_db),
             "tool_db": str(config.paths.tool_db),

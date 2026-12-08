@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from src.cli.main import app
 from typer.testing import CliRunner
@@ -22,6 +23,37 @@ def test_config_show_reports_effective_values_and_their_source(tmp_path):
     assert values["model"]["origin"] == str(source)
     assert values["credential"]["value"] == "env:OPENAI_API_KEY"
     assert values["profile_id"]["value"] == "team"
+
+
+def test_config_show_lists_optional_capabilities_without_secret_values(tmp_path):
+    skills = tmp_path / "skills"
+    skills.mkdir()
+    source = tmp_path / "config.toml"
+    source.write_text(
+        'schema_version = 1\n[model]\nname = "openai/test"\n'
+        '[agent]\nskills_root = "skills"\n'
+        '[[agent.mcp_servers]]\nname = "remote"\ntransport = "http"\n'
+        'url = "https://example.com/mcp"\nauthorization_env = "MCP_TOKEN"\n'
+        '[agent.docker]\nworkspace_id = "project"\n'
+        f'executable = "{sys.executable}"\n'
+        'image = "example.com/tool@sha256:' + "a" * 64 + '"\n'
+    )
+
+    result = CliRunner().invoke(
+        app, ["--json", "--config", str(source), "config", "show", "--origin"]
+    )
+
+    assert result.exit_code == 0, result.exception
+    values = json.loads(result.output)
+    assert values["skills_root"] == {"value": str(skills), "origin": str(source)}
+    assert values["mcp_servers"]["value"] == [
+        {"name": "remote", "transport": "http", "url": "https://example.com/mcp"}
+    ]
+    assert values["docker"]["value"] == {
+        "workspace_id": "project",
+        "image": "example.com/tool@sha256:" + "a" * 64,
+    }
+    assert "MCP_TOKEN" not in result.output
 
 
 def test_config_show_reports_data_root_even_with_run_database_override(tmp_path):
