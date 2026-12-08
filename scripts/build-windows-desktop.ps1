@@ -34,13 +34,14 @@ uv pip install --python $python 'pyinstaller==6.16.0'
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller install failed.' }
 
 $backendRoot = Join-Path $repository 'desktop/release/backend'
+$uiAssets = Join-Path $repository 'src/desktop/ui_dist'
 New-Item -ItemType Directory -Force $backendRoot | Out-Null
 & $python -m PyInstaller --noconfirm --clean --onedir --windowed --name HarnessBackend --contents-directory . `
     --distpath $backendRoot --workpath (Join-Path $repository 'desktop/release/pyinstaller-work') `
     --specpath (Join-Path $repository 'desktop/release') `
     --paths $repository --collect-all litellm --collect-submodules keyring.backends --collect-submodules uvicorn `
     --copy-metadata keyring --copy-metadata litellm `
-    --add-data "src/desktop/ui_dist;src/desktop/ui_dist" `
+    --add-data "$uiAssets;src/desktop/ui_dist" `
     src/desktop/packaged_main.py
 if ($LASTEXITCODE -ne 0) { throw 'Frozen backend build failed.' }
 
