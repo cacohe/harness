@@ -3,7 +3,46 @@
   "version": "0.1.0",
   "private": true,
   "main": "main.cjs",
+  "scripts": {
+    "build:windows": "electron-builder --win nsis --x64"
+  },
   "devDependencies": {
-    "electron": "45.6.1"
+    "electron": "45.6.1",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "dev.harness.desktop",
+    "productName": "Harness",
+    "asar": true,
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "preferences.cjs",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release/installer"
+    },
+    "extraResources": [
+      {
+        "from": "release/backend/HarnessBackend",
+        "to": "backend",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "runAfterFinish": false,
+      "artifactName": "Harness-Setup-${version}-${arch}.${ext}",
+      "include": "installer.nsh"
+    }
   }
 }

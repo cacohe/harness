@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from pathlib import Path
@@ -75,6 +76,9 @@ async def local_server(
                     host=config.host,
                     port=config.port,
                     access_log=False,
+                    log_config=(
+                        None if getattr(sys, "frozen", False) else uvicorn.config.LOGGING_CONFIG
+                    ),
                     proxy_headers=False,
                     timeout_graceful_shutdown=10,
                 )

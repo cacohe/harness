@@ -57,6 +57,28 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
     assert len(granted) == 1 and granted[0] not in result.output
 
 
+def test_frozen_windowed_service_can_start_without_standard_streams(tmp_path, monkeypatch):
+    import sys
+
+    from src.service.auth import MemoryTokenStore
+    from src.service.config import load_service_config
+    from src.service.server import local_server
+
+    config_path = tmp_path / "harness.toml"
+    config_path.write_text('model = "test/model"\n')
+    config = load_service_config(config_path)
+
+    async def exercise():
+        async with local_server(config, MemoryTokenStore(), desktop=True) as (server, _):
+            assert server.config.app is not None
+
+    with monkeypatch.context() as context:
+        context.setattr(sys, "frozen", True, raising=False)
+        context.setattr(sys, "stdout", None)
+        context.setattr(sys, "stderr", None)
+        asyncio.run(exercise())
+
+
 def _process_launcher(tmp_path, source):
     import sys
     import venv
@@ -83,6 +105,41 @@ def test_real_child_receives_grant_on_stdin_without_provider_credentials(tmp_pat
         "assert 'OPENAI_API_KEY' not in os.environ\n",
     )
     asyncio.run(launch("local-grant"))
+
+
+def test_frozen_launcher_starts_installed_shell_without_source_argument(tmp_path, monkeypatch):
+    import sys
+
+    from src.desktop.launcher import desktop_launcher
+
+    install = tmp_path / "Harness"
+    backend = install / "resources" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "HarnessBackend.exe").touch()
+    if sys.platform == "win32":
+        pytest.skip("Windows executable fixture is checked in the installer workflow")
+    shell = install / "Harness.exe"
+    shell.write_text(
+        '#!/bin/sh\ntest "$#" -eq 0 || exit 9\nread grant\ntest "$grant" = local-grant\n'
+    )
+    shell.chmod(0o700)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(backend / "HarnessBackend.exe"))
+    asyncio.run(desktop_launcher()("local-grant"))
+
+
+def test_frozen_launcher_rejects_missing_installed_shell(tmp_path, monkeypatch):
+    import sys
+
+    from src.desktop.launcher import desktop_launcher
+
+    backend = tmp_path / "Harness" / "resources" / "backend"
+    backend.mkdir(parents=True)
+    (backend / "HarnessBackend.exe").touch()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(backend / "HarnessBackend.exe"))
+    with pytest.raises(RuntimeError, match="desktop shell"):
+        desktop_launcher()
 
 
 def test_real_child_nonzero_exit_is_reported(tmp_path):
