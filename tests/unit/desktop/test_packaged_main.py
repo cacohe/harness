@@ -13,7 +13,12 @@ def test_packaged_entry_uses_user_config_away_from_checkout(tmp_path, monkeypatc
     monkeypatch.chdir(foreign)
     monkeypatch.setattr(packaged_main, "default_config_path", lambda: user_config)
     seen: list[tuple[str, ...]] = []
-    monkeypatch.setattr(packaged_main, "run_cli", lambda args: seen.append(tuple(args)))
+
+    def run_cli(args: list[str]) -> int:
+        seen.append(tuple(args))
+        return 0
+
+    monkeypatch.setattr(packaged_main, "run_cli", run_cli)
 
     assert packaged_main.main([]) == 0
     assert user_config.is_file()
@@ -45,3 +50,31 @@ def test_packaged_entry_reports_startup_error_without_secret(tmp_path, monkeypat
 
     assert packaged_main.main([]) == 1
     assert shown and all("api-key-secret" not in text for text in shown)
+
+
+def test_packaged_entry_reports_cli_failure_returned_without_exception(tmp_path, monkeypatch):
+    from src.desktop import packaged_main
+
+    config = tmp_path / "config.toml"
+    monkeypatch.setattr(packaged_main, "default_config_path", lambda: config)
+    monkeypatch.setattr(packaged_main, "run_cli", lambda args: 1)
+    shown: list[str] = []
+    monkeypatch.setattr(packaged_main, "show_startup_error", shown.append)
+
+    assert packaged_main.main([]) == 1
+    assert shown == ["Harness could not start. Check the installation and local settings."]
+
+
+def test_self_test_fails_when_uvicorn_cannot_load_protocols(monkeypatch):
+    import uvicorn
+    from src.desktop import packaged_main
+
+    def fail_load(config: uvicorn.Config) -> None:
+        raise RuntimeError("protocol import missing")
+
+    monkeypatch.setattr(uvicorn.Config, "load", fail_load)
+    shown: list[str] = []
+    monkeypatch.setattr(packaged_main, "show_startup_error", shown.append)
+
+    assert packaged_main.main(["--self-test"]) == 1
+    assert shown == ["Harness could not start. Check the installation and local settings."]

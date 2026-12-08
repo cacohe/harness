@@ -9,10 +9,11 @@ from src.desktop.launcher import installed_electron_executable
 from src.service.config import default_config_path
 
 
-def run_cli(args: list[str]) -> None:
+def run_cli(args: list[str]) -> int:
     from src.cli.main import app
 
-    app(args=args, prog_name="Harness", standalone_mode=False)
+    result = app(args=args, prog_name="Harness", standalone_mode=False)
+    return result if isinstance(result, int) else 0
 
 
 def show_startup_error(message: str) -> None:
@@ -28,6 +29,8 @@ def _self_test() -> None:
     import tkinter  # noqa: F401
 
     import litellm  # noqa: F401
+    import uvicorn
+    from fastapi import FastAPI
 
     if sys.platform == "win32":
         import keyring.backends.Windows  # noqa: F401
@@ -37,6 +40,7 @@ def _self_test() -> None:
     root = Path(__file__).resolve().parent / "ui_dist"
     _safe_file(root, "index.html")
     _manifest(root)
+    uvicorn.Config(FastAPI()).load()
     if getattr(sys, "frozen", False):
         installed_electron_executable(Path(sys.executable))
 
@@ -54,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         config = default_config_path()
         if not config.exists():
             create_default_configuration(config)
-        run_cli(["--config", str(config), "desktop"])
+        if run_cli(["--config", str(config), "desktop"]) != 0:
+            raise RuntimeError("Desktop command failed")
         return 0
     except Exception:
         show_startup_error("Harness could not start. Check the installation and local settings.")
