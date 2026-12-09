@@ -28,7 +28,9 @@ class _ProjectStatus(TypedDict):
 def _git(root: Path, limit: int, *args: str) -> tuple[bytes, bool]:
     process = subprocess.Popen(
         ["git", "-C", str(root), "-c", "core.fsmonitor=false", "--no-pager", *args],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
     timer = threading.Timer(5, process.kill)
     timer.start()
@@ -80,7 +82,9 @@ def _path(root: Path, name: str) -> Path:
 
 def _status(root: Path) -> _ProjectStatus:
     root = _validate_root(root)
-    raw, truncated = _git(root, _MAX_STATUS_BYTES, "status", "--porcelain=v1", "--untracked-files=normal", "-z")
+    raw, truncated = _git(
+        root, _MAX_STATUS_BYTES, "status", "--porcelain=v1", "--untracked-files=normal", "-z"
+    )
     chunks = raw.split(b"\0")
     files: list[_ChangedFile] = []
     index = 0
@@ -96,7 +100,9 @@ def _status(root: Path) -> _ProjectStatus:
             _path(root, name)
         except (UnicodeError, ValueError):
             continue
-        files.append({"path": name, "status": xy, "staged": xy[0] not in (" ", "?"), "untracked": xy == "??"})
+        files.append(
+            {"path": name, "status": xy, "staged": xy[0] not in (" ", "?"), "untracked": xy == "??"}
+        )
         if "R" in xy or "C" in xy:
             index += 1
     if index < len(chunks) - 1 or len(files) >= _MAX_FILES:
@@ -121,7 +127,14 @@ def _diff(root: Path, name: str) -> dict[str, object]:
     pieces: list[bytes] = []
     truncated = False
     for staged in (False, True):
-        args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--unified=3"]
+        args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--unified=3",
+        ]
         if staged:
             args.append("--cached")
         args.extend(["--", name])
@@ -134,7 +147,11 @@ def _diff(root: Path, name: str) -> dict[str, object]:
         if remaining == 0:
             truncated = True
             break
-    return {"path": name, "diff": b"\n".join(pieces).decode("utf-8", "replace"), "truncated": truncated}
+    return {
+        "path": name,
+        "diff": b"\n".join(pieces).decode("utf-8", "replace"),
+        "truncated": truncated,
+    }
 
 
 async def project_diff(root: Path, name: str) -> dict[str, object]:

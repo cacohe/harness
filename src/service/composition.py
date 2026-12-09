@@ -251,7 +251,9 @@ async def create_local_service(
             scoped_tools["docker_run"] = config.docker.workspace_id
         if selected_tools is not None and scoped_tools:
             selected_tools = ProjectScopeGateway(
-                selected_tools, store, scoped_tools,
+                selected_tools,
+                store,
+                scoped_tools,
                 frozenset(workspace.workspace_id for workspace in config.workspaces),
                 config.profile_id,
             )
@@ -284,12 +286,16 @@ async def create_local_service(
             if project_id is not None and project_id not in granted:
                 raise ValueError("Project is no longer authorized")
             project_specs = tuple(
-                entry.spec for entry in entries
+                entry.spec
+                for entry in entries
                 if project_id is None or entry.spec.workspace_id == project_id
             )
             extras = tuple(
-                spec for spec in extra_specs
-                if spec.name != "docker_run" or project_id is None or spec.workspace_id == project_id
+                spec
+                for spec in extra_specs
+                if spec.name != "docker_run"
+                or project_id is None
+                or spec.workspace_id == project_id
             )
             return ContextRequest(
                 state.session_id,

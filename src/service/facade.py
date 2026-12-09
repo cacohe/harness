@@ -103,12 +103,18 @@ class LocalAgentService:
                 else:
                     self._sessions[key] = (handle, count - 1)
 
-    async def create_session(self, *, title: str | None = None, workspace_id: str | None = None) -> SessionRecord:
-        if workspace_id is not None and not any(w.workspace_id == workspace_id for w in self.workspaces):
+    async def create_session(
+        self, *, title: str | None = None, workspace_id: str | None = None
+    ) -> SessionRecord:
+        if workspace_id is not None and not any(
+            w.workspace_id == workspace_id for w in self.workspaces
+        ):
             raise ValueError("Project is not authorized")
         identifier = self._ids.session()
         at = self._now()
-        record = SessionRecord(identifier.value, self._agent.profile_id.value, title, at, at, workspace_id)
+        record = SessionRecord(
+            identifier.value, self._agent.profile_id.value, title, at, at, workspace_id
+        )
         handle = await self._agent.open_session(identifier)
         try:
             return await self.store.upsert_session(record)
@@ -116,18 +122,34 @@ class LocalAgentService:
             await handle.close()
 
     async def list_sessions(
-        self, *, limit: int, before: str | None = None, archived: bool = False,
-        q: str | None = None, workspace_id: str | None = None, sort: str = "recent",
+        self,
+        *,
+        limit: int,
+        before: str | None = None,
+        archived: bool = False,
+        q: str | None = None,
+        workspace_id: str | None = None,
+        sort: str = "recent",
     ) -> tuple[SessionRecord, ...]:
         matching_workspace_ids = (
-            tuple(workspace.workspace_id for workspace in self.workspaces
-                  if q.casefold() in workspace.root.name.casefold() or q.casefold() in workspace.workspace_id.casefold())
-            if q else ()
+            tuple(
+                workspace.workspace_id
+                for workspace in self.workspaces
+                if q.casefold() in workspace.root.name.casefold()
+                or q.casefold() in workspace.workspace_id.casefold()
+            )
+            if q
+            else ()
         )
         records = await self.store.list_sessions(
-            limit=limit, before=before, profile_id=self._agent.profile_id.value,
-            archived=archived, q=q, workspace_id=workspace_id,
-            matching_workspace_ids=matching_workspace_ids, sort=sort,
+            limit=limit,
+            before=before,
+            profile_id=self._agent.profile_id.value,
+            archived=archived,
+            q=q,
+            workspace_id=workspace_id,
+            matching_workspace_ids=matching_workspace_ids,
+            sort=sort,
         )
         result = []
         for record in records:
@@ -146,8 +168,12 @@ class LocalAgentService:
         return await self._owned(session_id)
 
     async def update_session(
-        self, session_id: str, *, title: str | None = None,
-        pinned: bool | None = None, workspace_id: str | None = None,
+        self,
+        session_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        workspace_id: str | None = None,
     ) -> SessionRecord:
         record = await self._owned(session_id)
         if workspace_id is not None:
@@ -161,8 +187,11 @@ class LocalAgentService:
             if head.state is not None and not head.state.status.terminal:
                 raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
         updated = await self.store.update_session(
-            session_id, self._agent.profile_id.value,
-            title=title, pinned=pinned, workspace_id=workspace_id,
+            session_id,
+            self._agent.profile_id.value,
+            title=title,
+            pinned=pinned,
+            workspace_id=workspace_id,
         )
         if updated is None:
             raise UnknownSessionError
@@ -182,7 +211,9 @@ class LocalAgentService:
         return await self._reader.read_page(SessionId(session_id), before_sequence, limit)
 
     def _project_root(self, record: SessionRecord):
-        workspace = next((item for item in self.workspaces if item.workspace_id == record.workspace_id), None)
+        workspace = next(
+            (item for item in self.workspaces if item.workspace_id == record.workspace_id), None
+        )
         if workspace is None:
             raise ValueError("Session project is unavailable")
         return workspace.root
@@ -276,8 +307,12 @@ class LocalAgentService:
             before = sessions[-1].session_id
 
     async def _submit_reserved(
-        self, record: SessionRecord, message: str, submission_id: str,
-        *, on_accept: Callable[[RunState], None] | None = None,
+        self,
+        record: SessionRecord,
+        message: str,
+        submission_id: str,
+        *,
+        on_accept: Callable[[RunState], None] | None = None,
     ) -> RunState:
         session_id = record.session_id
         async with self._handle(record) as handle:

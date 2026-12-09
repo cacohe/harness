@@ -89,9 +89,7 @@ class SessionRecord:
 
 
 def _session_record(row: tuple[Any, ...]) -> SessionRecord:
-    return SessionRecord(
-        row[0], row[1], row[2], row[3], row[4], row[5], bool(row[6])
-    )
+    return SessionRecord(row[0], row[1], row[2], row[3], row[4], row[5], bool(row[6]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,8 +327,13 @@ class SQLiteControlStore:
         return await self._run(write)
 
     async def update_session(
-        self, session_id: str, profile_id: str, *, title: str | None = None,
-        pinned: bool | None = None, workspace_id: str | None = None,
+        self,
+        session_id: str,
+        profile_id: str,
+        *,
+        title: str | None = None,
+        pinned: bool | None = None,
+        workspace_id: str | None = None,
     ) -> SessionRecord | None:
         SessionId(session_id)
         ProfileId(profile_id)
@@ -408,8 +411,14 @@ class SQLiteControlStore:
                 predicates.append("profile_id = ?")
                 values.append(profile_id)
             if q is not None:
-                matches_project = " OR workspace_id IN (" + ", ".join("?" for _ in matching_workspace_ids) + ")" if matching_workspace_ids else ""
-                predicates.append("(instr(lower(COALESCE(title, '')), lower(?)) > 0" + matches_project + ")")
+                matches_project = (
+                    " OR workspace_id IN (" + ", ".join("?" for _ in matching_workspace_ids) + ")"
+                    if matching_workspace_ids
+                    else ""
+                )
+                predicates.append(
+                    "(instr(lower(COALESCE(title, '')), lower(?)) > 0" + matches_project + ")"
+                )
                 values.append(q)
                 values.extend(matching_workspace_ids)
             if workspace_id is not None:
@@ -425,14 +434,21 @@ class SQLiteControlStore:
                     raise ValueError("Invalid session cursor")
                 pinned, title, updated_at = cursor
                 if sort == "recent":
-                    predicates.append("(pinned < ? OR (pinned = ? AND (updated_at, session_id) < (?, ?)))")
+                    predicates.append(
+                        "(pinned < ? OR (pinned = ? AND (updated_at, session_id) < (?, ?)))"
+                    )
                     values.extend((pinned, pinned, updated_at, before))
                 else:
-                    predicates.append("(pinned < ? OR (pinned = ? AND (lower(COALESCE(title, '')), session_id) > (?, ?)))")
+                    predicates.append(
+                        "(pinned < ? OR (pinned = ? AND (lower(COALESCE(title, '')), session_id) > (?, ?)))"
+                    )
                     values.extend((pinned, pinned, (title or "").lower(), before))
             where = "WHERE " + " AND ".join(predicates) if predicates else ""
-            ordering = ("pinned DESC, updated_at DESC, session_id DESC" if sort == "recent"
-                        else "pinned DESC, lower(COALESCE(title, '')) ASC, session_id ASC")
+            ordering = (
+                "pinned DESC, updated_at DESC, session_id DESC"
+                if sort == "recent"
+                else "pinned DESC, lower(COALESCE(title, '')) ASC, session_id ASC"
+            )
             rows = db.execute(
                 f"""SELECT {_SESSION_COLUMNS} FROM sessions {where}
                 ORDER BY {ordering} LIMIT ?""",
@@ -467,10 +483,15 @@ class SQLiteControlStore:
     async def is_archived(self, session_id: str, profile_id: str) -> bool:
         SessionId(session_id)
         ProfileId(profile_id)
-        return await self._run(lambda db: db.execute(
-            "SELECT 1 FROM archived_sessions JOIN sessions USING (session_id) WHERE session_id = ? AND profile_id = ?",
-            (session_id, profile_id),
-        ).fetchone() is not None)
+        return await self._run(
+            lambda db: (
+                db.execute(
+                    "SELECT 1 FROM archived_sessions JOIN sessions USING (session_id) WHERE session_id = ? AND profile_id = ?",
+                    (session_id, profile_id),
+                ).fetchone()
+                is not None
+            )
+        )
 
     async def delete_session(self, session_id: str) -> bool:
         SessionId(session_id)

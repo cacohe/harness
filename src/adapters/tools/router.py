@@ -45,8 +45,12 @@ class ProjectScopeGateway:
     """Enforce the session's durable project binding at the execution boundary."""
 
     def __init__(
-        self, gateway: ToolGateway, store: SQLiteControlStore,
-        workspace_tools: Mapping[str, str], granted: frozenset[str], profile_id: str,
+        self,
+        gateway: ToolGateway,
+        store: SQLiteControlStore,
+        workspace_tools: Mapping[str, str],
+        granted: frozenset[str],
+        profile_id: str,
     ) -> None:
         self._gateway = gateway
         self._store = store

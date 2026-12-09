@@ -42,8 +42,9 @@ def test_session_project_and_pin_migrate_and_persist(tmp_path):
         await reopened.open()
         old = await reopened.get_session("old")
         assert old is not None and old.workspace_id is None and old.pinned is False
-        changed = await reopened.update_session("old", "default", title="Renamed", pinned=True,
-                                                workspace_id="project")
+        changed = await reopened.update_session(
+            "old", "default", title="Renamed", pinned=True, workspace_id="project"
+        )
         assert changed.title == "Renamed"
         assert changed.workspace_id == "project" and changed.pinned is True
         await reopened.close()
@@ -65,21 +66,41 @@ def test_session_search_sort_and_cursor_cover_unloaded_rows(tmp_path):
         try:
             for index in range(6):
                 stamp = f"2026-11-28T00:00:0{index}Z"
-                await store.upsert_session(SessionRecord(
-                    f"session-{index}", "default", f"Fix search {index}", stamp, stamp,
-                    "alpha" if index % 2 else "beta", index == 1,
-                ))
-            first = await store.list_sessions(limit=2, profile_id="default", q="SEARCH", workspace_id="alpha")
+                await store.upsert_session(
+                    SessionRecord(
+                        f"session-{index}",
+                        "default",
+                        f"Fix search {index}",
+                        stamp,
+                        stamp,
+                        "alpha" if index % 2 else "beta",
+                        index == 1,
+                    )
+                )
+            first = await store.list_sessions(
+                limit=2, profile_id="default", q="SEARCH", workspace_id="alpha"
+            )
             assert [item.session_id for item in first] == ["session-1", "session-5"]
-            second = await store.list_sessions(limit=2, profile_id="default", q="SEARCH",
-                                               workspace_id="alpha", before=first[-1].session_id)
+            second = await store.list_sessions(
+                limit=2,
+                profile_id="default",
+                q="SEARCH",
+                workspace_id="alpha",
+                before=first[-1].session_id,
+            )
             assert [item.session_id for item in second] == ["session-3"]
-            alpha = await store.list_sessions(limit=3, profile_id="default", workspace_id="alpha", sort="title")
+            alpha = await store.list_sessions(
+                limit=3, profile_id="default", workspace_id="alpha", sort="title"
+            )
             assert [item.session_id for item in alpha] == ["session-1", "session-3", "session-5"]
             by_project = await store.list_sessions(
                 limit=3, profile_id="default", q="project name", matching_workspace_ids=("alpha",)
             )
-            assert [item.session_id for item in by_project] == ["session-1", "session-5", "session-3"]
+            assert [item.session_id for item in by_project] == [
+                "session-1",
+                "session-5",
+                "session-3",
+            ]
             assert await store.list_sessions(limit=2, profile_id="other", q="search") == ()
         finally:
             await store.close()

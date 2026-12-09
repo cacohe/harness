@@ -308,7 +308,12 @@ def create_app(
     async def create_session(request: Request) -> JSONResponse:
         raw = await _body(request, max_request_bytes)
         data = _NewSession.model_validate_json(raw or b"{}")
-        return JSONResponse(session_view(await service.create_session(title=data.title, workspace_id=data.workspace_id)), 201)
+        return JSONResponse(
+            session_view(
+                await service.create_session(title=data.title, workspace_id=data.workspace_id)
+            ),
+            201,
+        )
 
     @routes.patch("/sessions/{session_id}")
     async def update_session(session_id: str, request: Request) -> JSONResponse:
@@ -316,20 +321,31 @@ def create_app(
         if not data.model_fields_set or ("title" in data.model_fields_set and data.title is None):
             raise _BadRequest
         updated = await service.update_session(
-            session_id, title=data.title, pinned=data.pinned, workspace_id=data.workspace_id,
+            session_id,
+            title=data.title,
+            pinned=data.pinned,
+            workspace_id=data.workspace_id,
         )
         return JSONResponse(session_view(updated))
 
     @routes.get("/sessions")
     async def list_sessions(
-        limit: int = max_list_items, before: str | None = None, archived: bool = False,
-        q: str | None = None, workspace_id: str | None = None, sort: str = "recent",
+        limit: int = max_list_items,
+        before: str | None = None,
+        archived: bool = False,
+        q: str | None = None,
+        workspace_id: str | None = None,
+        sort: str = "recent",
     ) -> JSONResponse:
         if not 1 <= limit <= max_list_items:
             raise _BadRequest
         sessions = await service.list_sessions(
-            limit=limit, before=before, archived=archived,
-            q=q, workspace_id=workspace_id, sort=sort,
+            limit=limit,
+            before=before,
+            archived=archived,
+            q=q,
+            workspace_id=workspace_id,
+            sort=sort,
         )
         return JSONResponse({"sessions": [session_view(session) for session in sessions]})
 

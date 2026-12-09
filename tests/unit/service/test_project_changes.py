@@ -14,7 +14,16 @@ def test_project_changes_status_and_bounded_diff(tmp_path):
         git(tmp_path, "init", "-q")
         (tmp_path / "tracked.txt").write_text("before\n")
         git(tmp_path, "add", "tracked.txt")
-        git(tmp_path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial")
+        git(
+            tmp_path,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "initial",
+        )
         (tmp_path / "tracked.txt").write_text("after\n")
         (tmp_path / "new.txt").write_text("private untracked content\n")
         changes = await project_changes(tmp_path)
@@ -41,7 +50,16 @@ def test_project_changes_omits_symlink_targets_and_binary_content(tmp_path):
         git(project, "init", "-q")
         (project / "binary.dat").write_bytes(b"before\0data")
         git(project, "add", "binary.dat")
-        git(project, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial")
+        git(
+            project,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "initial",
+        )
         (project / "binary.dat").write_bytes(b"after\0private-data")
         (project / "outside.txt").symlink_to(tmp_path / "outside.txt")
         (tmp_path / "outside.txt").write_text("secret outside")
