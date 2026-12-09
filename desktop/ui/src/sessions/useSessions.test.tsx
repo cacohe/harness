@@ -37,6 +37,43 @@ function json(value: unknown): Response {
 }
 
 describe("useSessions", () => {
+  it("requeries the current page after rename and pin changes", async () => {
+    const records = sessionsPayload.sessions.map((item) => ({ ...item }));
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.endsWith("/run")) return json(null);
+      if (path.startsWith("/v1/sessions?") && init?.method === "GET") {
+        const parameters = new URL(path, "http://local").searchParams;
+        const query = parameters.get("q")?.toLowerCase();
+        const matching = records.filter((item) => !query || item.title.toLowerCase().includes(query));
+        const ordered = matching.sort((a, b) => Number(b.pinned) - Number(a.pinned)
+          || (parameters.get("sort") === "title" ? a.title.localeCompare(b.title) : b.updated_at.localeCompare(a.updated_at)));
+        return json({ sessions: ordered });
+      }
+      if (path.startsWith("/v1/sessions/session-") && init?.method === "PATCH") {
+        const id = path.split("/").at(-1);
+        const item = records.find((record) => record.session_id === id)!;
+        Object.assign(item, JSON.parse(String(init.body)));
+        return json(item);
+      }
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    act(() => result.current.setSort("title"));
+    await waitFor(() => expect(result.current.sort).toBe("title"));
+    await act(() => result.current.renameSession("session-b", "0 First"));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-b", "session-a"]);
+    await act(() => result.current.pinSession("session-a", true));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-a", "session-b"]);
+    act(() => result.current.setQuery("0 First"));
+    await waitFor(() => expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-b"]));
+    await act(() => result.current.renameSession("session-b", "No longer matching"));
+    expect(result.current.sessions).toEqual([]);
+    expect(result.current.selectedSession?.title).toBe("No longer matching");
+  });
+
   it("opens a session outside the currently loaded page", async () => {
     const unseen = { ...sessionsPayload.sessions[0], session_id: "session-unseen" };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
@@ -55,13 +92,16 @@ describe("useSessions", () => {
   });
   it("searches the server and keeps archive and rename actions durable", async () => {
     const first = sessionsPayload.sessions[0];
-    const second = sessionsPayload.sessions[1];
+    let second = sessionsPayload.sessions[1];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       const path = String(url);
       if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
       if (path.startsWith("/v1/sessions?") && path.includes("q=needle")) return json({ sessions: [first] });
       if (path.startsWith("/v1/sessions?")) return json({ sessions: [second, first] });
-      if (path === "/v1/sessions/session-b" && init?.method === "PATCH") return json({ ...second, title: "Renamed" });
+      if (path === "/v1/sessions/session-b" && init?.method === "PATCH") {
+        second = { ...second, title: "Renamed" };
+        return json(second);
+      }
       if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") return new Response(null, { status: 204 });
       if (path.endsWith("/run")) return json(null);
       throw new Error(`unexpected URL ${path}`);

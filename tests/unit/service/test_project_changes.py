@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+import sys
 
 import pytest
 from src.service.project_changes import project_changes, project_diff
@@ -43,7 +44,7 @@ def test_project_changes_requires_git_root(tmp_path):
         asyncio.run(project_changes(tmp_path))
 
 
-def test_project_changes_omits_symlink_targets_and_binary_content(tmp_path):
+def test_project_changes_omits_binary_content(tmp_path):
     async def scenario():
         project = tmp_path / "project"
         project.mkdir()
@@ -61,11 +62,25 @@ def test_project_changes_omits_symlink_targets_and_binary_content(tmp_path):
             "initial",
         )
         (project / "binary.dat").write_bytes(b"after\0private-data")
-        (project / "outside.txt").symlink_to(tmp_path / "outside.txt")
+        assert (await project_diff(project, "binary.dat"))["diff"] == ""
+
+    asyncio.run(scenario())
+
+
+def test_project_changes_omits_symlink_targets(tmp_path):
+    async def scenario():
+        project = tmp_path / "project"
+        project.mkdir()
+        git(project, "init", "-q")
         (tmp_path / "outside.txt").write_text("secret outside")
+        try:
+            (project / "outside.txt").symlink_to(tmp_path / "outside.txt")
+        except OSError as error:
+            if sys.platform == "win32" and getattr(error, "winerror", None) == 1314:
+                pytest.skip("Windows symlink privilege is unavailable")
+            raise
         changes = await project_changes(project)
         assert "outside.txt" not in {item["path"] for item in changes["files"]}
-        assert (await project_diff(project, "binary.dat"))["diff"] == ""
         with pytest.raises(ValueError):
             await project_diff(project, "outside.txt")
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import {
@@ -69,6 +69,18 @@ export function useSessions(client: ApiClient): SessionController {
   const initialized = useRef(false);
   const loadedView = useRef<"active" | "archived">("active");
   const observedTasks = useRef(new Map<string, TaskView>());
+  const filters = useRef({ query, view, sort });
+  useLayoutEffect(() => { filters.current = { query, view, sort }; }, [query, view, sort]);
+
+  const refreshPage = useCallback(async () => {
+    const current = filters.current;
+    const path = listPath(current.query, current.view, current.sort);
+    const request = ++generation.current;
+    const page = await client.requestDecoded("GET", path, decodeSessionsResponse);
+    if (request !== generation.current || path !== listPath(filters.current.query, filters.current.view, filters.current.sort)) return;
+    setSessions(page.map((session) => ({ ...session, archived: current.view === "archived" })));
+    setHasMore(page.length === PAGE_SIZE);
+  }, [client]);
 
   useEffect(() => {
     const sequence = generation;
@@ -193,10 +205,11 @@ export function useSessions(client: ApiClient): SessionController {
       const updated = await client.requestDecoded("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`, decodeSessionView);
       setSessions((value) => value.map((session) => session.session_id === sessionId ? { ...updated, archived: session.archived } : session));
       setSelectedSession((value) => value?.session_id === sessionId ? { ...updated, archived: value.archived } : value);
+      await refreshPage();
     } catch {
       // The next search or launch will reload the derived title.
     }
-  }, [client]);
+  }, [client, refreshPage]);
 
   const createSession = useCallback(async (workspaceId?: string) => {
     if (creating) return;
@@ -224,16 +237,22 @@ export function useSessions(client: ApiClient): SessionController {
 
   const patch = useCallback(async (sessionId: string, payload: Record<string, unknown>, failure: string) => {
     setMutationError(null);
+    let updated: SessionView;
     try {
-      const updated = await client.requestDecoded("PATCH", `/v1/sessions/${encodeURIComponent(sessionId)}`, decodeSessionView, {
+      updated = await client.requestDecoded("PATCH", `/v1/sessions/${encodeURIComponent(sessionId)}`, decodeSessionView, {
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
-      setSessions((value) => value.map((item) => item.session_id === sessionId ? { ...updated, archived: item.archived } : item));
-      setSelectedSession((value) => value?.session_id === sessionId ? { ...updated, archived: value.archived } : value);
     } catch {
       setMutationError(failure);
+      return;
     }
-  }, [client]);
+    setSelectedSession((value) => value?.session_id === sessionId ? { ...updated, archived: value.archived } : value);
+    try {
+      await refreshPage();
+    } catch {
+      setMutationError("Conversation updated, but the list could not be refreshed.");
+    }
+  }, [client, refreshPage]);
 
   const renameSession = useCallback((id: string, title: string) => patch(id, { title }, "Session could not be renamed."), [patch]);
   const pinSession = useCallback((id: string, pinned: boolean) => patch(id, { pinned }, "Session pin could not be changed."), [patch]);
