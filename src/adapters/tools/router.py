@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from src.core.tools.contracts import ToolGateway, ToolRequest, ToolResult, ToolResultStatus
-from src.service.control_store import SQLiteControlStore
+
+if TYPE_CHECKING:
+    from src.service.control_store import SQLiteControlStore
 
 
 class ToolRouter:

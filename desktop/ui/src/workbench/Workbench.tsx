@@ -163,7 +163,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspa
     return () => document.removeEventListener("keydown", handleOverlayKey);
   }, [contextCollapsed, sessionsCollapsed]);
 
-  const selected = sessions.sessions.find((session) => session.session_id === selectedSessionId);
+  const selected = sessions.selectedSession?.session_id === selectedSessionId ? sessions.selectedSession : sessions.sessions.find((session) => session.session_id === selectedSessionId);
   const status = currentRun.run?.status ?? "idle";
 
   return (
@@ -196,7 +196,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspa
           readOnlyReason={selected?.archived ? "This conversation is archived. Restore it to continue." : selected?.workspace_id && !workspaces?.some((item) => item.workspace_id === selected.workspace_id) ? "This project is unavailable. Add the folder in Projects to continue." : undefined}
           onOpenModelSettings={onOpenModelSettings}
           onAccepted={() => {
-            if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
+            if (!selected?.title) {
               void sessions.refreshSessionTitle(selectedSessionId);
             }
           }}

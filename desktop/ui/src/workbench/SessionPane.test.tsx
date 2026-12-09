@@ -5,7 +5,7 @@ import { SessionPane } from "./SessionPane";
 
 function controller(): SessionController {
   return {
-    loading: false, error: null, tasks: [], selectedSessionId: "one", currentRun: null,
+    loading: false, error: null, tasks: [], selectedSessionId: "one", selectedSession: null, currentRun: null,
     creating: false, mutationError: null, query: "", setQuery: vi.fn(), view: "active", setView: vi.fn(),
     sort: "recent", setSort: vi.fn(), hasMore: false, loadMore: vi.fn(), selectSession: vi.fn(),
     createSession: vi.fn(), renameSession: vi.fn(), pinSession: vi.fn(), archiveSession: vi.fn(),

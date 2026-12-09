@@ -378,6 +378,7 @@ class SQLiteControlStore:
         archived: bool = False,
         q: str | None = None,
         workspace_id: str | None = None,
+        matching_workspace_ids: tuple[str, ...] = (),
         sort: str = "recent",
     ) -> tuple[SessionRecord, ...]:
         _limit(limit)
@@ -389,6 +390,8 @@ class SQLiteControlStore:
             raise ValueError("Invalid session search")
         if workspace_id is not None:
             validate_approval_binding("workspace", workspace_id)
+        for matching_id in matching_workspace_ids:
+            validate_approval_binding("workspace", matching_id)
         if sort not in {"recent", "title"}:
             raise ValueError("Invalid session sort")
 
@@ -405,8 +408,10 @@ class SQLiteControlStore:
                 predicates.append("profile_id = ?")
                 values.append(profile_id)
             if q is not None:
-                predicates.append("instr(lower(COALESCE(title, '')), lower(?)) > 0")
+                matches_project = " OR workspace_id IN (" + ", ".join("?" for _ in matching_workspace_ids) + ")" if matching_workspace_ids else ""
+                predicates.append("(instr(lower(COALESCE(title, '')), lower(?)) > 0" + matches_project + ")")
                 values.append(q)
+                values.extend(matching_workspace_ids)
             if workspace_id is not None:
                 predicates.append("workspace_id = ?")
                 values.append(workspace_id)

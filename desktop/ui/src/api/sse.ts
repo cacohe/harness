@@ -154,5 +154,6 @@ export async function followRun(
     { signal },
   );
   if (!run) throw new Error("Run projection disappeared.");
-  return run;
+  if (run.terminal || run.status === "waiting_approval") return run;
+  throw new Error("Live updates paused.");
 }

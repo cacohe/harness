@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import { followRun } from "../api/sse";
-import type { RunView } from "../api/types";
+import { decodeRunView, type RunView } from "../api/types";
 import { RunController } from "./runController";
 
 export type CurrentRunController = {
@@ -12,6 +12,7 @@ export type CurrentRunController = {
   submit: (message: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   decide: (approved: boolean) => Promise<void>;
+  retryFollow: () => Promise<void>;
 };
 
 export function useCurrentRun(
@@ -26,6 +27,7 @@ export function useCurrentRun(
   const mountedRef = useRef(true);
   const followerRef = useRef<AbortController | null>(null);
   const notifiedRef = useRef("");
+  const lastTimelineRef = useRef({ runId: "", sequence: -1 });
   const authoritativeRun = initialRun?.session_id === sessionId ? initialRun : null;
   const run = override === undefined ? authoritativeRun : override;
 
@@ -65,6 +67,11 @@ export function useCurrentRun(
       (projection) => {
         if (!mountedRef.current || controller.signal.aborted) return;
         notify(projection);
+        if (!projection.terminal && projection.status !== "waiting_approval"
+          && (lastTimelineRef.current.runId !== projection.run_id || projection.journal_sequence > lastTimelineRef.current.sequence)) {
+          lastTimelineRef.current = { runId: projection.run_id, sequence: projection.journal_sequence };
+          void refreshTimeline();
+        }
         setOverride((previous) => {
           if (!previous || previous.run_id !== projection.run_id) return projection;
           if (projection.journal_version < previous.journal_version
@@ -79,7 +86,7 @@ export function useCurrentRun(
       await refreshTimeline();
     }).catch(() => {
       if (!controller.signal.aborted && mountedRef.current) {
-        setNotice("Live updates paused. Reopen this session to reconnect.");
+        setNotice("Live updates paused. Retry to reconnect.");
       }
     }).finally(() => {
       if (followerRef.current === controller) followerRef.current = null;
@@ -159,5 +166,21 @@ export function useCurrentRun(
     }
   }
 
-  return { run, busy, notice, submit, cancel, decide };
+  async function retryFollow() {
+    setNotice(null);
+    try {
+      const latest = await client.requestDecoded(
+        "GET", `/v1/sessions/${encodeURIComponent(sessionId)}/run`,
+        decodeRunView,
+      );
+      if (!mountedRef.current) return;
+      setOverride(latest);
+      await refreshTimeline();
+      if (latest) follow(latest);
+    } catch {
+      if (mountedRef.current) setNotice("Live updates paused. Retry to reconnect.");
+    }
+  }
+
+  return { run, busy, notice, submit, cancel, decide, retryFollow };
 }

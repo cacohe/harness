@@ -107,7 +107,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [model, setModel] = useState("");
   const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
-  const selected = controller.sessions.find((item) => item.session_id === controller.selectedSessionId);
+  const selected = controller.selectedSession;
   const selectSession = controller.selectSession;
   useEffect(() => window.harnessDesktop?.onOpenSession?.((id) => selectSession(id)), [selectSession]);
 

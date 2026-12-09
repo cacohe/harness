@@ -21,6 +21,7 @@ export type SessionController = {
   sessions: SessionView[];
   tasks: TaskView[];
   selectedSessionId: string | null;
+  selectedSession: SessionView | null;
   currentRun: RunView | null;
   creating: boolean;
   mutationError: string | null;
@@ -56,6 +57,7 @@ export function useSessions(client: ApiClient): SessionController {
   const [sessions, setSessions] = useState<SessionView[]>([]);
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [selectedSession, setSelectedSession] = useState<SessionView | null>(null);
   const [currentRun, setCurrentRun] = useState<RunView | null>(null);
   const [creating, setCreating] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -65,6 +67,7 @@ export function useSessions(client: ApiClient): SessionController {
   const [hasMore, setHasMore] = useState(false);
   const generation = useRef(0);
   const initialized = useRef(false);
+  const loadedView = useRef<"active" | "archived">("active");
   const observedTasks = useRef(new Map<string, TaskView>());
 
   useEffect(() => {
@@ -85,9 +88,18 @@ export function useSessions(client: ApiClient): SessionController {
           observedTasks.current = new Map(taskPage.tasks.map((task) => [task.session_id, task]));
           const selected = selectInitialSession(tagged, taskPage.tasks, localStorage.getItem(SELECTED_SESSION_KEY));
           setSelectedSessionId(selected);
+          setSelectedSession(tagged.find((item) => item.session_id === selected) ?? null);
           if (selected) localStorage.setItem(SELECTED_SESSION_KEY, selected);
           else localStorage.removeItem(SELECTED_SESSION_KEY);
+        } else if (loadedView.current !== view) {
+          const next = tagged[0] ?? null;
+          setSelectedSessionId(next?.session_id ?? null);
+          setSelectedSession(next);
+          setCurrentRun(null);
+          if (next) localStorage.setItem(SELECTED_SESSION_KEY, next.session_id);
+          else localStorage.removeItem(SELECTED_SESSION_KEY);
         }
+        loadedView.current = view;
         initialized.current = true;
         setLoading(false);
         setError(null);
@@ -146,11 +158,22 @@ export function useSessions(client: ApiClient): SessionController {
   }, [client, selectedSessionId]);
 
   const selectSession = useCallback((sessionId: string) => {
-    if (!sessions.some((session) => session.session_id === sessionId)) return;
-    localStorage.setItem(SELECTED_SESSION_KEY, sessionId);
-    setCurrentRun(null);
-    setSelectedSessionId(sessionId);
-  }, [sessions]);
+    function select(found: SessionView) {
+      localStorage.setItem(SELECTED_SESSION_KEY, sessionId);
+      setCurrentRun(null);
+      setSelectedSessionId(sessionId);
+      setSelectedSession(found);
+    }
+    const loaded = sessions.find((session) => session.session_id === sessionId);
+    if (loaded) { select(loaded); return; }
+    void client.requestDecoded("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`, decodeSessionView).then((found) => {
+      setSessions((value) => [found, ...value.filter((item) => item.session_id !== sessionId)]);
+      loadedView.current = "active";
+      setQuery("");
+      setView("active");
+      select(found);
+    }).catch(() => setMutationError("Conversation could not be opened."));
+  }, [client, sessions]);
 
   const loadMore = useCallback(async () => {
     if (!hasMore || !sessions.length) return;
@@ -167,9 +190,9 @@ export function useSessions(client: ApiClient): SessionController {
 
   const refreshSessionTitle = useCallback(async (sessionId: string) => {
     try {
-      const page = await client.requestDecoded("GET", listPath("", "active", "recent"), decodeSessionsResponse);
-      const updated = page.find((session) => session.session_id === sessionId);
-      if (updated) setSessions((value) => value.map((session) => session.session_id === sessionId ? updated : session));
+      const updated = await client.requestDecoded("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`, decodeSessionView);
+      setSessions((value) => value.map((session) => session.session_id === sessionId ? { ...updated, archived: session.archived } : session));
+      setSelectedSession((value) => value?.session_id === sessionId ? { ...updated, archived: value.archived } : value);
     } catch {
       // The next search or launch will reload the derived title.
     }
@@ -184,11 +207,13 @@ export function useSessions(client: ApiClient): SessionController {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(workspaceId ? { workspace_id: workspaceId } : {}),
       });
+      loadedView.current = "active";
       setQuery("");
       setView("active");
       setSessions((value) => [created, ...value.filter((item) => item.session_id !== created.session_id)]);
       setCurrentRun(null);
       setSelectedSessionId(created.session_id);
+      setSelectedSession(created);
       localStorage.setItem(SELECTED_SESSION_KEY, created.session_id);
     } catch {
       setMutationError("A new session could not be created.");
@@ -204,6 +229,7 @@ export function useSessions(client: ApiClient): SessionController {
         headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       setSessions((value) => value.map((item) => item.session_id === sessionId ? { ...updated, archived: item.archived } : item));
+      setSelectedSession((value) => value?.session_id === sessionId ? { ...updated, archived: value.archived } : value);
     } catch {
       setMutationError(failure);
     }
@@ -224,6 +250,7 @@ export function useSessions(client: ApiClient): SessionController {
         const next = remaining.find((item) => item.workspace_id === archived?.workspace_id)?.session_id
           ?? remaining[0]?.session_id ?? null;
         setSelectedSessionId(next);
+        setSelectedSession(remaining.find((item) => item.session_id === next) ?? null);
         setCurrentRun(null);
         if (next) localStorage.setItem(SELECTED_SESSION_KEY, next);
         else localStorage.removeItem(SELECTED_SESSION_KEY);
@@ -239,9 +266,11 @@ export function useSessions(client: ApiClient): SessionController {
       await client.request("POST", `/v1/sessions/${encodeURIComponent(id)}/restore`);
       const restored = sessions.find((item) => item.session_id === id);
       setSessions((value) => restored ? [{ ...restored, archived: false }, ...value.filter((item) => item.session_id !== id)] : value.filter((item) => item.session_id !== id));
+      loadedView.current = "active";
       setView("active");
       if (restored) {
         setSelectedSessionId(id);
+        setSelectedSession({ ...restored, archived: false });
         localStorage.setItem(SELECTED_SESSION_KEY, id);
       }
     } catch {
@@ -250,7 +279,7 @@ export function useSessions(client: ApiClient): SessionController {
   }, [client, sessions]);
 
   return {
-    loading, error, sessions, tasks, selectedSessionId, currentRun, creating, mutationError,
+    loading, error, sessions, tasks, selectedSessionId, selectedSession, currentRun, creating, mutationError,
     query, setQuery, view, setView, sort, setSort, hasMore, loadMore,
     selectSession, createSession, renameSession, pinSession, archiveSession, restoreSession,
     assignProject, refreshSessionTitle,

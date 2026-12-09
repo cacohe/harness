@@ -94,3 +94,16 @@ it("publishes increasing live projections before the stream settles", async () =
   expect((await pending).status).toBe("completed");
   expect(delivered).toHaveBeenCalledOnce();
 });
+
+it("reports a paused live feed when three closed streams leave the run active", async () => {
+  const running = {
+    run_id: "run", session_id: "session", submission_id: "submission", status: "running", terminal: false,
+    journal_version: 2, journal_sequence: 3, pending_tool_call_id: null, tool_calls: [], final_text: null,
+    final_artifacts: [], truncated: false, failure: null,
+  };
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+    String(url).includes("/events") ? new Response(stream()) : Response.json(running));
+  const client = new ApiClient({ token: "token", expiresAt: "2099-01-01T00:00:00Z" }, fetcher);
+  await expect(followRun(client, { runId: "run", sessionId: "session", submissionId: "submission" }, null, new AbortController().signal)).rejects.toThrow("Live updates paused");
+  expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/events"))).toHaveLength(3);
+});

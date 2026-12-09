@@ -95,7 +95,7 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
           }} />
         <p className="composer__hint">Enter to send · Shift+Enter for a new line</p>
         <button type="submit" disabled={!canSend || !message.trim()}>Send</button>
-        {currentRun.notice ? <p role="status">{currentRun.notice}</p> : null}
+        {currentRun.notice ? <p role="status">{currentRun.notice}{currentRun.notice.startsWith("Live updates paused") ? <button type="button" onClick={() => void currentRun.retryFollow()}>Retry live updates</button> : null}</p> : null}
       </form>
     </section>
   );

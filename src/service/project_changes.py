@@ -6,10 +6,23 @@ import asyncio
 import subprocess
 import threading
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 
 _MAX_STATUS_BYTES = 262_144
 _MAX_DIFF_BYTES = 262_144
 _MAX_FILES = 256
+
+
+class _ChangedFile(TypedDict):
+    path: str
+    status: str
+    staged: bool
+    untracked: bool
+
+
+class _ProjectStatus(TypedDict):
+    files: list[_ChangedFile]
+    truncated: bool
 
 
 def _git(root: Path, limit: int, *args: str) -> tuple[bytes, bool]:
@@ -65,11 +78,11 @@ def _path(root: Path, name: str) -> Path:
     return candidate
 
 
-def _status(root: Path) -> dict[str, object]:
+def _status(root: Path) -> _ProjectStatus:
     root = _validate_root(root)
     raw, truncated = _git(root, _MAX_STATUS_BYTES, "status", "--porcelain=v1", "--untracked-files=normal", "-z")
     chunks = raw.split(b"\0")
-    files: list[dict[str, object]] = []
+    files: list[_ChangedFile] = []
     index = 0
     while index < len(chunks) - 1 and len(files) < _MAX_FILES:
         entry = chunks[index]
@@ -92,7 +105,7 @@ def _status(root: Path) -> dict[str, object]:
 
 
 async def project_changes(root: Path) -> dict[str, object]:
-    return await asyncio.to_thread(_status, root)
+    return dict(await asyncio.to_thread(_status, root))
 
 
 def _diff(root: Path, name: str) -> dict[str, object]:

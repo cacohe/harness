@@ -161,7 +161,7 @@ def test_project_changes_routes_require_bound_authorized_git_project(tmp_path):
     from src.service.api import create_app
 
     async def scenario():
-        project = tmp_path / "project"
+        project = tmp_path / "Project Name"
         project.mkdir()
         subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
         (project / "draft.txt").write_text("private draft")
@@ -187,6 +187,11 @@ def test_project_changes_routes_require_bound_authorized_git_project(tmp_path):
                 response = await client.get(path)
                 assert response.status_code == 200
                 assert response.json()["files"][0]["path"] == "draft.txt"
+                single = await client.get(f"/v1/sessions/{bound.session_id}")
+                assert single.status_code == 200
+                assert single.json()["workspace_id"] == "project"
+                named = await client.get("/v1/sessions", params={"q": "name"})
+                assert [item["session_id"] for item in named.json()["sessions"]] == [bound.session_id]
                 assert (await client.get(path + "/diff", params={"path": "draft.txt"})).json()["diff"] == ""
                 assert (await client.get(path + "/diff", params={"path": "../secret"})).status_code == 400
                 assert (await client.get(f"/v1/sessions/{legacy.session_id}/project-changes")).status_code == 400

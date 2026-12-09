@@ -76,6 +76,10 @@ def test_session_search_sort_and_cursor_cover_unloaded_rows(tmp_path):
             assert [item.session_id for item in second] == ["session-3"]
             alpha = await store.list_sessions(limit=3, profile_id="default", workspace_id="alpha", sort="title")
             assert [item.session_id for item in alpha] == ["session-1", "session-3", "session-5"]
+            by_project = await store.list_sessions(
+                limit=3, profile_id="default", q="project name", matching_workspace_ids=("alpha",)
+            )
+            assert [item.session_id for item in by_project] == ["session-1", "session-5", "session-3"]
             assert await store.list_sessions(limit=2, profile_id="other", q="search") == ()
         finally:
             await store.close()

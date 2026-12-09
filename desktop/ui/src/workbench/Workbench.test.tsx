@@ -8,7 +8,7 @@ import { Workbench } from "./Workbench";
 
 const credential: DesktopSession = { token: "token", expiresAt: "2099-01-01T00:00:00Z" };
 const controllerDefaults: SessionController = {
-  loading: false, error: null, sessions: [], tasks: [], selectedSessionId: null, currentRun: null,
+  loading: false, error: null, sessions: [], tasks: [], selectedSessionId: null, selectedSession: null, currentRun: null,
   creating: false, mutationError: null, query: "", setQuery: vi.fn(), view: "active", setView: vi.fn(),
   sort: "recent", setSort: vi.fn(), hasMore: false, loadMore: vi.fn(),
   selectSession: vi.fn(), createSession: vi.fn(), renameSession: vi.fn(), pinSession: vi.fn(),

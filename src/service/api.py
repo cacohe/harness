@@ -333,6 +333,10 @@ def create_app(
         )
         return JSONResponse({"sessions": [session_view(session) for session in sessions]})
 
+    @routes.get("/sessions/{session_id}")
+    async def get_session(session_id: str) -> JSONResponse:
+        return JSONResponse(session_view(await service.get_session(session_id)))
+
     @routes.post("/sessions/{session_id}/archive", status_code=204)
     async def archive_session(session_id: str) -> Response:
         await service.set_session_archived(session_id, archived=True)

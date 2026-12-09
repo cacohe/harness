@@ -119,9 +119,15 @@ class LocalAgentService:
         self, *, limit: int, before: str | None = None, archived: bool = False,
         q: str | None = None, workspace_id: str | None = None, sort: str = "recent",
     ) -> tuple[SessionRecord, ...]:
+        matching_workspace_ids = (
+            tuple(workspace.workspace_id for workspace in self.workspaces
+                  if q.casefold() in workspace.root.name.casefold() or q.casefold() in workspace.workspace_id.casefold())
+            if q else ()
+        )
         records = await self.store.list_sessions(
             limit=limit, before=before, profile_id=self._agent.profile_id.value,
-            archived=archived, q=q, workspace_id=workspace_id, sort=sort,
+            archived=archived, q=q, workspace_id=workspace_id,
+            matching_workspace_ids=matching_workspace_ids, sort=sort,
         )
         result = []
         for record in records:
@@ -135,6 +141,9 @@ class LocalAgentService:
                         record = await self._record_title(record, entry.content, record.updated_at)
             result.append(record)
         return tuple(result)
+
+    async def get_session(self, session_id: str) -> SessionRecord:
+        return await self._owned(session_id)
 
     async def update_session(
         self, session_id: str, *, title: str | None = None,
