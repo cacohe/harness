@@ -75,6 +75,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
   const [contextCollapsed, setContextCollapsed] = useState(
     () => window.harnessDesktop?.getPanelCollapsed?.("context") ?? (localStorage.getItem(CONTEXT_KEY) !== "false"),
   );
+  const previousPanels = useRef({ sessionsCollapsed, contextCollapsed });
 
   function savePanel(panel: "sessions" | "context", collapsed: boolean) {
     if (window.harnessDesktop?.setPanelCollapsed) window.harnessDesktop.setPanelCollapsed(panel, collapsed);
@@ -94,20 +95,50 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
   }
 
   useEffect(() => {
-    function closeOverlay(event: KeyboardEvent) {
+    const previous = previousPanels.current;
+    if (previous.sessionsCollapsed && !sessionsCollapsed && window.matchMedia?.("(max-width: 720px)").matches) {
+      document.querySelector<HTMLButtonElement>("#sessions-panel button:not([disabled])")?.focus();
+    }
+    if (previous.contextCollapsed && !contextCollapsed && window.matchMedia?.("(max-width: 1120px)").matches) {
+      document.getElementById("run-context-panel")?.focus();
+    }
+    previousPanels.current = { sessionsCollapsed, contextCollapsed };
+  }, [sessionsCollapsed, contextCollapsed]);
+
+  useEffect(() => {
+    function handleOverlayKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector("dialog[open], .appearance[open]")
+        || (event.target instanceof Element && event.target.closest("dialog"))) return;
+      const contextOverlay = !contextCollapsed && window.matchMedia?.("(max-width: 1120px)").matches;
+      const sessionsOverlay = !sessionsCollapsed && window.matchMedia?.("(max-width: 720px)").matches;
+      if (event.key === "Tab") {
+        const panel = document.getElementById(contextOverlay ? "run-context-panel" : sessionsOverlay ? "sessions-panel" : "");
+        if (!panel) return;
+        const focusable = [...panel.querySelectorAll<HTMLElement>("button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])")];
+        const first = focusable[0];
+        const last = focusable.at(-1);
+        if (!first) { event.preventDefault(); panel.focus(); return; }
+        if (!panel.contains(document.activeElement) || document.activeElement === panel
+          || (event.shiftKey && document.activeElement === first)
+          || (!event.shiftKey && document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+        return;
+      }
       if (event.key !== "Escape") return;
-      if (!contextCollapsed && window.matchMedia?.("(max-width: 1120px)").matches) {
+      if (contextOverlay) {
         savePanel("context", true);
         setContextCollapsed(true);
         contextToggle.current?.focus();
-      } else if (!sessionsCollapsed && window.matchMedia?.("(max-width: 720px)").matches) {
+      } else if (sessionsOverlay) {
         savePanel("sessions", true);
         setSessionsCollapsed(true);
         sessionsToggle.current?.focus();
       }
     }
-    document.addEventListener("keydown", closeOverlay);
-    return () => document.removeEventListener("keydown", closeOverlay);
+    document.addEventListener("keydown", handleOverlayKey);
+    return () => document.removeEventListener("keydown", handleOverlayKey);
   }, [contextCollapsed, sessionsCollapsed]);
 
   const selected = sessions.sessions.find((session) => session.session_id === selectedSessionId);

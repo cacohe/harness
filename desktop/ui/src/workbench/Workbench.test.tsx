@@ -117,6 +117,11 @@ describe("Workbench", () => {
     const toggle = screen.getByRole("button", { name: "Show run context" });
     fireEvent.click(toggle);
     expect(screen.getByRole("complementary", { name: "Run context" })).toBeVisible();
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("complementary", { name: "Run context" })).toBeVisible();
+    dialog.remove();
     screen.getByRole("complementary", { name: "Run context" }).focus();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
@@ -124,6 +129,9 @@ describe("Workbench", () => {
     const sessionsToggle = screen.getByRole("button", { name: "Show sessions" });
     fireEvent.click(sessionsToggle);
     expect(screen.getByRole("navigation", { name: "Sessions" })).toBeVisible();
+    const newSession = screen.getByRole("button", { name: /New session/ });
+    expect(newSession).toHaveFocus();
+    expect(fireEvent.keyDown(newSession, { key: "Tab" })).toBe(false);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
     expect(sessionsToggle).toHaveFocus();

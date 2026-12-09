@@ -50,7 +50,12 @@ export function Appearance() {
     setAccent(value);
   }
 
-  return <details className="appearance">
+  return <details className="appearance" onKeyDown={(event) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary")?.focus();
+  }}>
     <summary aria-label="Appearance settings">Appearance</summary>
     <div className="appearance__panel">
       <h2>Appearance</h2>

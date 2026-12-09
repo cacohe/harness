@@ -40,14 +40,14 @@ p { color: var(--muted); line-height: 1.5; }
 .shell__bar { display: flex; align-items: center; gap: 1.4rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
 .shell__product { margin: 0 0 .35rem; color: var(--muted); font-size: .84rem; font-weight: 700; letter-spacing: .02em; }
 .shell__brand { flex-shrink: 0; }
-.shell__actions { display: flex; align-items: center; gap: .4rem; margin-left: auto; }
+.shell__actions { display: flex; align-items: center; gap: .4rem; min-width: 0; margin-left: auto; }
 .shell--desktop { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; min-height: 0; padding: 0; }
-.shell--desktop .shell__bar { height: 3.3rem; min-height: 3.3rem; padding: .45rem 1rem; gap: 1rem; background: var(--surface); }
+.shell--desktop .shell__bar { position: relative; z-index: 20; height: 3.3rem; min-height: 3.3rem; padding: .45rem 1rem; gap: 1rem; background: var(--surface); }
 .shell--desktop h1 { font-size: .95rem; font-weight: 720; letter-spacing: -.025em; }
 .shell--desktop .shell__brand { width: 13.5rem; flex: none; }
-.shell--desktop .shell__bar button, .shell--desktop .appearance summary { white-space: nowrap; padding: .4rem .55rem; font-size: .76rem; }
-.shell--desktop .shell__bar button { border-color: transparent; background: transparent; }
-.shell--desktop .shell__bar button:hover, .shell--desktop .appearance summary:hover { border-color: var(--line); background: var(--rail); }
+.shell--desktop .shell__actions > button, .shell--desktop .appearance summary { white-space: nowrap; padding: .4rem .55rem; font-size: .76rem; }
+.shell--desktop .shell__actions > button { min-width: 0; border-color: transparent; background: transparent; }
+.shell--desktop .shell__actions > button:hover, .shell--desktop .appearance summary:hover { border-color: var(--line); background: var(--rail); }
 .desktop-context { display: flex; flex: 1; align-items: center; gap: 1rem; min-width: 0; }
 .desktop-context span { min-width: 0; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .76rem; }
 .desktop-context small { color: var(--muted); margin-right: .25rem; font-size: inherit; }
@@ -89,9 +89,13 @@ dt { color: var(--muted); } dd { margin: 0; font-size: .86rem; }
 @media (max-width: 820px) {
   .shell--desktop .shell__brand { width: auto; }
   .desktop-context { flex: 1; }
-  .desktop-context span { max-width: 100%; }
-  .desktop-context span:not(:first-child) { display: none; }
+  .desktop-context span { max-width: 48%; }
   .instrument { grid-template-columns: 1fr; }
 }
-@media (max-width: 540px) { .shell--desktop .shell__bar { padding-inline: .6rem; gap: .4rem; } .desktop-context { display: none; } .shell__actions { gap: 0; } .shell--desktop .shell__bar button { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 540px) {
+  .shell--desktop .shell__bar { height: auto; min-height: 3.3rem; flex-wrap: wrap; padding-inline: .6rem; gap: .25rem .4rem; }
+  .desktop-context { order: 3; flex-basis: 100%; gap: .6rem; padding-bottom: .2rem; }
+  .shell__actions { gap: 0; }
+  .shell--desktop .shell__actions > button { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }

@@ -40,3 +40,13 @@ it("restores and updates desktop appearance through the native bridge", () => {
   expect(setAppearance).toHaveBeenCalledWith("light", "violet");
   vi.unstubAllGlobals();
 });
+
+it("closes appearance choices with Escape and restores focus", () => {
+  render(<Appearance />);
+  const summary = screen.getByLabelText("Appearance settings");
+  fireEvent.click(summary);
+  expect(summary.closest("details")).toHaveAttribute("open");
+  fireEvent.keyDown(screen.getByRole("button", { name: "Light" }), { key: "Escape" });
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  expect(summary).toHaveFocus();
+});
