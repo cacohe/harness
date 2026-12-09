@@ -103,6 +103,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
   const client = useMemo(() => new ApiClient(session, fetcher, onUnauthorized), [fetcher, session, onUnauthorized]);
   const controller = useSessions(client);
   const [contextVersion, setContextVersion] = useState(0);
+  const [modelSettingsOpenRequest, setModelSettingsOpenRequest] = useState(0);
   const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
   const selected = controller.sessions.find((item) => item.session_id === controller.selectedSessionId);
 
@@ -112,14 +113,14 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
         <div className="shell__brand"><h1>Harness</h1></div>
         <DesktopContext client={client} refreshVersion={contextVersion} />
         <div className="shell__actions">
-          <button type="button" title="Closes the workbench and restarts the local service" onClick={() => window.harnessDesktop?.openSettings()}>Project folders and advanced settings</button>
+          <button type="button" aria-label="Project folders and advanced settings" title="Closes the workbench and restarts the local service" onClick={() => window.harnessDesktop?.openSettings()}>Projects</button>
+          <ModelSettings client={client} onSaved={refreshContext} openRequest={modelSettingsOpenRequest} />
           <Appearance />
         </div>
-        {!controller.selectedSessionId || controller.loading || controller.error ? <ModelSettings client={client} onSaved={refreshContext} /> : null}
       </header>
       {controller.selectedSessionId && !controller.loading && !controller.error ? (
         <Workbench
-          onModelSettingsSaved={refreshContext}
+          onOpenModelSettings={() => setModelSettingsOpenRequest((request) => request + 1)}
           client={client}
           sessions={controller}
           selectedSessionId={controller.selectedSessionId}

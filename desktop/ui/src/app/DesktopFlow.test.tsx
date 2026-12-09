@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { App } from "./App";
@@ -50,6 +50,7 @@ it("opens the shared model settings from the desktop workbench", async () => {
 });
 
 it.each([false, true])("refreshes the execution context after saving a different model (active session: %s)", async (activeSession) => {
+  vi.stubGlobal("harnessDesktop", { openSettings: vi.fn(), reconnect: vi.fn(), getPanelCollapsed: vi.fn(() => false), setPanelCollapsed: vi.fn() });
   history.replaceState(null, "", "/desktop");
   sessionStorage.setItem("harness.desktop-session", JSON.stringify({
     token: "test-token", expiresAt: "2099-12-01T12:00:00Z",
@@ -60,7 +61,7 @@ it.each([false, true])("refreshes the execution context after saving a different
   let activeModel = "openai/old";
   const sessions = activeSession ? [{
     session_id: "session", profile_id: "default", title: "Conversation",
-    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", archived: false,
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
   }] : [];
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     if (url === "/v1/context") {
@@ -82,7 +83,8 @@ it.each([false, true])("refreshes the execution context after saving a different
 
   render(<App fetcher={fetcher} />);
   expect(await screen.findByText("openai/old")).toBeVisible();
-  fireEvent.click(await screen.findByRole("button", { name: "Model settings" }));
+  if (activeSession) await screen.findByRole("navigation", { name: "Sessions" });
+  fireEvent.click(await within(screen.getAllByRole("banner")[0]).findByRole("button", { name: "Model settings" }));
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "anthropic/new" } });
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 

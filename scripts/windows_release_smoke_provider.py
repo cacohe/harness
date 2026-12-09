@@ -86,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     state = {"handled": 0, "failures": 0}
     with HTTPServer(("127.0.0.1", 0), _handler(expected_key, state)) as server:
-        server.timeout = 60
+        # The installer may take up to 10 minutes between the two smoke requests.
+        server.timeout = 660
         args.port_file.write_text(str(server.server_port), encoding="ascii")
         for _ in range(args.requests):
             server.handle_request()

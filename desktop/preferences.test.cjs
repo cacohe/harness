@@ -17,6 +17,17 @@ test("appearance and panels share one user interface preference file", (t) => {
   assert.deepEqual(readdirSync(directory), ["ui.json"]);
 });
 
+test("new desktop installs hide run details but preserve an explicit expanded choice", (t) => {
+  const { uiPreferences } = require("./preferences.cjs");
+  const directory = mkdtempSync(join(tmpdir(), "harness-ui-default-panel-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const first = uiPreferences(directory);
+  assert.equal(first.getPanel("sessions"), false);
+  assert.equal(first.getPanel("context"), true);
+  first.setPanel("context", false);
+  assert.equal(uiPreferences(directory).getPanel("context"), false);
+});
+
 test("combined preferences import old files once without deleting them", (t) => {
   const { uiPreferences } = require("./preferences.cjs");
   const directory = mkdtempSync(join(tmpdir(), "harness-ui-migrate-"));
