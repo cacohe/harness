@@ -59,6 +59,8 @@ class LocalAgentService:
         self._permissions = permissions
         self._sessions: dict[str, tuple[AgentSession, int]] = {}
         self._lock = asyncio.Lock()
+        self._scope_lock = asyncio.Lock()
+        self._scope_reservations: dict[str, str | None] = {}
         self._jobs: dict[
             tuple[str, str], tuple[str, asyncio.Future[RunState], asyncio.Task[None]]
         ] = {}
@@ -212,6 +214,44 @@ class LocalAgentService:
         on_accept: Callable[[RunState], None] | None = None,
     ) -> RunState:
         record = await self._owned(session_id)
+        async with self._scope_lock:
+            await self._check_checkout_available(record)
+            self._scope_reservations[session_id] = record.workspace_id
+        try:
+            return await self._submit_reserved(record, message, submission_id, on_accept=on_accept)
+        finally:
+            async with self._scope_lock:
+                self._scope_reservations.pop(session_id, None)
+
+    async def _check_checkout_available(self, record: SessionRecord) -> None:
+        before = None
+        while True:
+            sessions = await self.store.list_sessions(
+                limit=128, before=before, profile_id=self._agent.profile_id.value
+            )
+            for other in sessions:
+                if other.session_id == record.session_id:
+                    continue
+                if (
+                    record.workspace_id is not None
+                    and other.workspace_id is not None
+                    and record.workspace_id != other.workspace_id
+                ):
+                    continue
+                if other.session_id in self._scope_reservations:
+                    raise RuntimeBusyError
+                head = await self._journal.load_head(SessionId(other.session_id))
+                if head.state is not None and not head.state.status.terminal:
+                    raise RuntimeBusyError
+            if len(sessions) < 128:
+                break
+            before = sessions[-1].session_id
+
+    async def _submit_reserved(
+        self, record: SessionRecord, message: str, submission_id: str,
+        *, on_accept: Callable[[RunState], None] | None = None,
+    ) -> RunState:
+        session_id = record.session_id
         async with self._handle(record) as handle:
 
             def accepted(state: RunState) -> None:

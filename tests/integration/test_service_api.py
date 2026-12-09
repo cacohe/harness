@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from src.application.runtime import RuntimeBusyError
 from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.execution.errors import RunErrorCode
 from src.core.persistence.journal import JournalError
@@ -106,6 +107,49 @@ def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
             assert (await service.list_sessions(limit=1))[0].title == title
         finally:
             finish.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_project_runs_isolate_tool_catalog_and_shared_checkout(tmp_path):
+    async def scenario():
+        first = tmp_path / "first"
+        second = tmp_path / "second"
+        first.mkdir()
+        second.mkdir()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        catalogs = {}
+
+        class Model:
+            async def complete(self, request):
+                prompt = next(message.content for message in reversed(request.messages) if message.role.value == "user")
+                catalogs[prompt] = {tool.workspace_id for tool in request.tools}
+                if prompt == "slow":
+                    entered.set()
+                    await release.wait()
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(tmp_path / "runs.db", tmp_path / "tools.db", tmp_path / "control.db", tmp_path / "artifacts"),
+            "test/model",
+            workspaces=(WorkspaceConfig("first", first.resolve()), WorkspaceConfig("second", second.resolve())),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            slow = await service.create_session(workspace_id="first")
+            conflict = await service.create_session(workspace_id="first")
+            other = await service.create_session(workspace_id="second")
+            await service.start_submission(slow.session_id, "slow", "sub-one")
+            await asyncio.wait_for(entered.wait(), 5)
+            with pytest.raises(RuntimeBusyError):
+                await service.start_submission(conflict.session_id, "conflict", "sub-two")
+            await service.submit(other.session_id, "other", "sub-three")
+            assert "first" in catalogs["slow"] and "second" not in catalogs["slow"]
+            assert "second" in catalogs["other"] and "first" not in catalogs["other"]
+        finally:
+            release.set()
             await service.close()
 
     asyncio.run(scenario())

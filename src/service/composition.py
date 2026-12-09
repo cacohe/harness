@@ -23,7 +23,7 @@ from src.adapters.tools.local import LocalToolGateway
 from src.adapters.tools.mcp import MCPToolGateway
 from src.adapters.tools.mcp_client import mcp_client_factory
 from src.adapters.tools.policy import PolicyToolGateway
-from src.adapters.tools.router import ToolRouter
+from src.adapters.tools.router import ProjectScopeGateway, ToolRouter
 from src.adapters.tools.workspace import workspace_entries
 from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.application.composition import ApplicationConfig, create_production_agent
@@ -246,6 +246,15 @@ async def create_local_service(
             extra_specs.append(spec)
         if routes:
             selected_tools = ToolRouter(routes, fallback=dependencies.tools)
+        scoped_tools = {entry.spec.name: entry.spec.workspace_id for entry in entries}
+        if config.docker:
+            scoped_tools["docker_run"] = config.docker.workspace_id
+        if selected_tools is not None and scoped_tools:
+            selected_tools = ProjectScopeGateway(
+                selected_tools, store, scoped_tools,
+                frozenset(workspace.workspace_id for workspace in config.workspaces),
+                config.profile_id,
+            )
         skills = dependencies.skills or (
             FilesystemSkillProvider(config.skill_root) if config.skill_root else None
         )
@@ -266,14 +275,29 @@ async def create_local_service(
             )
         )
 
-        def request_factory(state: RunState, message: str) -> ContextRequest:
+        async def request_factory(state: RunState, message: str) -> ContextRequest:
+            session = await store.get_session(state.session_id.value)
+            if session is None or session.profile_id != config.profile_id:
+                raise ValueError("Session is unavailable")
+            project_id = session.workspace_id
+            granted = frozenset(item.workspace_id for item in config.workspaces)
+            if project_id is not None and project_id not in granted:
+                raise ValueError("Project is no longer authorized")
+            project_specs = tuple(
+                entry.spec for entry in entries
+                if project_id is None or entry.spec.workspace_id == project_id
+            )
+            extras = tuple(
+                spec for spec in extra_specs
+                if spec.name != "docker_run" or project_id is None or spec.workspace_id == project_id
+            )
             return ContextRequest(
                 state.session_id,
                 state.profile_id,
                 "local-v1",
                 ModelMessage(ModelRole.SYSTEM, config.system_prompt),
                 ModelMessage(ModelRole.USER, message),
-                (*tuple(entry.spec for entry in entries), *extra_specs),
+                (*project_specs, *extras),
             )
 
         agent = await create_production_agent(

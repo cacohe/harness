@@ -5,7 +5,7 @@ import hashlib
 import inspect
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn, cast
@@ -59,7 +59,7 @@ from src.core.persistence.journal import RunJournal
 from src.core.tools.contracts import ToolGateway, ToolSpec
 from src.core.tools.policy import ToolPolicy
 
-ContextRequestFactory = Callable[[RunState, str], ContextRequest]
+ContextRequestFactory = Callable[[RunState, str], ContextRequest | Awaitable[ContextRequest]]
 _PATH_TYPE = type(Path())
 _MAX_OPEN_TOOL_MESSAGES = 128
 _OPAQUE_WORKSPACE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}")
@@ -432,6 +432,8 @@ def _compose(
 
     async def coordinator_factory(state: RunState, user_input: str) -> RunCoordinator:
         request = context_request_factory(state, user_input)
+        if inspect.isawaitable(request):
+            request = await request
         if type(request) is not ContextRequest:
             raise ValueError("Context request factory returned an invalid request")
         if request.session_id != state.session_id or request.profile_id != state.profile_id:
