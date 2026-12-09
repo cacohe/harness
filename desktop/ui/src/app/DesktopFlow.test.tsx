@@ -84,7 +84,7 @@ it.each([false, true])("refreshes the execution context after saving a different
   render(<App fetcher={fetcher} />);
   expect(await screen.findByText("openai/old")).toBeVisible();
   if (activeSession) await screen.findByRole("navigation", { name: "Sessions" });
-  fireEvent.click(await within(screen.getByRole("banner")).findByRole("button", { name: "Model settings" }));
+  fireEvent.click(await within(screen.getAllByRole("banner")[0]).findByRole("button", { name: "Model settings" }));
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "anthropic/new" } });
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 

@@ -31,6 +31,7 @@ describe("Workbench", () => {
   });
 
   it("renders semantic panes, chronological safe text, and keyboard collapse controls", async () => {
+    localStorage.setItem("harness.run-context-collapsed", "false");
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
       new Response(
         JSON.stringify({
@@ -84,6 +85,8 @@ describe("Workbench", () => {
     expect(screen.getByText("assistant response")).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Sessions" })).toBeVisible();
     expect(screen.getByRole("complementary", { name: "Run context" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Daily work" })).toBeVisible();
+    expect(within(screen.getByRole("complementary", { name: "Run context" })).getByText("CURRENT RUN")).toBeVisible();
     const collapse = screen.getByRole("button", { name: "Collapse run context" });
     fireEvent.click(collapse);
     expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
@@ -96,6 +99,35 @@ describe("Workbench", () => {
     rerender(<Workbench client={client} sessions={sessions} selectedSessionId="session" />);
     expect(screen.getByLabelText("Message")).toHaveValue("准备发布");
     await screen.findByText("assistant response");
+  });
+
+  it("starts with details closed and restores focus to its toggle after Escape", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).includes("/timeline")
+        ? Response.json({ interactions: [], next_before_sequence: null })
+        : Response.json(null));
+    const sessions: SessionController = {
+      loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
+      creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
+    };
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Show run context" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("complementary", { name: "Run context" })).toBeVisible();
+    screen.getByRole("complementary", { name: "Run context" }).focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
+    expect(toggle).toHaveFocus();
+    const sessionsToggle = screen.getByRole("button", { name: "Show sessions" });
+    fireEvent.click(sessionsToggle);
+    expect(screen.getByRole("navigation", { name: "Sessions" })).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
+    expect(sessionsToggle).toHaveFocus();
+    vi.unstubAllGlobals();
   });
 
   it("keeps the bounded approval preview and controls in a conversation with collapsed context", async () => {
@@ -149,6 +181,7 @@ describe("Workbench", () => {
     render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
 
     expect(screen.queryByRole("complementary", { name: "Run context" })).toBeNull();
+    expect(within(screen.getByRole("banner")).getByText("Approval required")).toBeVisible();
     const conversation = within(screen.getByRole("region", { name: "Conversation" }));
     expect(await conversation.findByText("notes.txt")).toBeVisible();
     expect(conversation.getByRole("button", { name: "Approve" })).toBeVisible();

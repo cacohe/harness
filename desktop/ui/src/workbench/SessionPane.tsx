@@ -7,7 +7,7 @@ const createdTime = new Intl.DateTimeFormat(undefined, {
 
 export function SessionPane({ sessions }: { sessions: SessionController }) {
   return (
-    <nav className="workbench__sessions" aria-label="Sessions">
+    <nav id="sessions-panel" className="workbench__sessions" aria-label="Sessions">
       <div className="pane-heading">
         <h2>Sessions</h2>
         <button

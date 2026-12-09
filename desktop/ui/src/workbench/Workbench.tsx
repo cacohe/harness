@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
@@ -11,6 +11,10 @@ import "./workbench.css";
 
 const CONTEXT_KEY = "harness.run-context-collapsed";
 const SESSIONS_KEY = "harness.sessions-collapsed";
+const runLabels: Record<string, string> = {
+  created: "Queued", running: "Running", waiting_approval: "Approval required",
+  completed: "Completed", failed: "Failed", cancelled: "Cancelled",
+};
 
 export type WorkbenchProps = {
   client: ApiClient;
@@ -62,45 +66,84 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
 }) {
   const timeline = useTimeline(client, selectedSessionId);
   const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
+  const sessionsToggle = useRef<HTMLButtonElement>(null);
+  const contextToggle = useRef<HTMLButtonElement>(null);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
-    () => window.harnessDesktop?.getPanelCollapsed("sessions") ?? (localStorage.getItem(SESSIONS_KEY) === "true"),
+    () => Boolean(window.matchMedia?.("(max-width: 720px)").matches)
+      || (window.harnessDesktop?.getPanelCollapsed?.("sessions") ?? (localStorage.getItem(SESSIONS_KEY) === "true")),
   );
   const [contextCollapsed, setContextCollapsed] = useState(
-    () => window.harnessDesktop?.getPanelCollapsed("context") ?? (localStorage.getItem(CONTEXT_KEY) === "true"),
+    () => window.harnessDesktop?.getPanelCollapsed?.("context") ?? (localStorage.getItem(CONTEXT_KEY) !== "false"),
   );
+
+  function savePanel(panel: "sessions" | "context", collapsed: boolean) {
+    if (window.harnessDesktop?.setPanelCollapsed) window.harnessDesktop.setPanelCollapsed(panel, collapsed);
+    else localStorage.setItem(panel === "sessions" ? SESSIONS_KEY : CONTEXT_KEY, String(collapsed));
+  }
 
   function toggleSessions() {
     const collapsed = !sessionsCollapsed;
-    if (window.harnessDesktop) window.harnessDesktop.setPanelCollapsed("sessions", collapsed);
-    else localStorage.setItem(SESSIONS_KEY, String(collapsed));
+    savePanel("sessions", collapsed);
     setSessionsCollapsed(collapsed);
   }
 
   function toggleContext() {
     const collapsed = !contextCollapsed;
-    if (window.harnessDesktop) window.harnessDesktop.setPanelCollapsed("context", collapsed);
-    else localStorage.setItem(CONTEXT_KEY, String(collapsed));
+    savePanel("context", collapsed);
     setContextCollapsed(collapsed);
   }
 
+  useEffect(() => {
+    function closeOverlay(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (!contextCollapsed && window.matchMedia?.("(max-width: 1120px)").matches) {
+        savePanel("context", true);
+        setContextCollapsed(true);
+        contextToggle.current?.focus();
+      } else if (!sessionsCollapsed && window.matchMedia?.("(max-width: 720px)").matches) {
+        savePanel("sessions", true);
+        setSessionsCollapsed(true);
+        sessionsToggle.current?.focus();
+      }
+    }
+    document.addEventListener("keydown", closeOverlay);
+    return () => document.removeEventListener("keydown", closeOverlay);
+  }, [contextCollapsed, sessionsCollapsed]);
+
+  const selected = sessions.sessions.find((session) => session.session_id === selectedSessionId);
+  const status = currentRun.run?.status ?? "idle";
+
   return (
     <div className={`workbench ${sessionsCollapsed ? "workbench--sessions-collapsed" : ""} ${contextCollapsed ? "workbench--context-collapsed" : ""}`}>
-      <button type="button" className="pane-toggle pane-toggle--sessions" onClick={toggleSessions} aria-expanded={!sessionsCollapsed}>
-        {sessionsCollapsed ? "Show sessions" : "Hide sessions"}
-      </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
-      <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
-        onOpenModelSettings={onOpenModelSettings}
-        onAccepted={() => {
-          if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
-            void sessions.refreshSessionTitle(selectedSessionId);
-          }
-        }}
-      />
+      {!sessionsCollapsed && <button type="button" tabIndex={-1} aria-label="Close sessions panel" className="workbench__scrim workbench__scrim--sessions" onClick={toggleSessions} />}
+      <div className="workbench__primary">
+        <header className="workbench__toolbar">
+          <div className="workbench__toolbar-start">
+            <button ref={sessionsToggle} type="button" className="panel-toggle" onClick={toggleSessions} aria-label={sessionsCollapsed ? "Show sessions" : "Hide sessions"} aria-controls="sessions-panel" aria-expanded={!sessionsCollapsed} title={sessionsCollapsed ? "Show sessions" : "Hide sessions"}>
+              <span className="panel-icon panel-icon--sessions" aria-hidden="true" />
+            </button>
+            <span className="workbench__toolbar-divider" aria-hidden="true" />
+            <div className="workbench__title"><small>Conversation</small><h2 title={selected?.title ?? "New conversation"}>{selected?.title || "New conversation"}</h2></div>
+          </div>
+          <div className="workbench__toolbar-end">
+            <span className={`workbench__status workbench__status--${status}`}><span aria-hidden="true" />{runLabels[status] ?? "Ready"}</span>
+            <button ref={contextToggle} type="button" className="panel-toggle" onClick={toggleContext} aria-label={contextCollapsed ? "Show run context" : "Collapse run context"} aria-controls="run-context-panel" aria-expanded={!contextCollapsed} title={contextCollapsed ? "Show run context" : "Collapse run context"}>
+              <span className="panel-icon panel-icon--context" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
+          onOpenModelSettings={onOpenModelSettings}
+          onAccepted={() => {
+            if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
+              void sessions.refreshSessionTitle(selectedSessionId);
+            }
+          }}
+        />
+      </div>
+      {!contextCollapsed && <button type="button" tabIndex={-1} aria-label="Close run context panel" className="workbench__scrim workbench__scrim--context" onClick={toggleContext} />}
       {!contextCollapsed ? <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
-      <button type="button" className="pane-toggle pane-toggle--context" onClick={toggleContext} aria-expanded={!contextCollapsed}>
-        {contextCollapsed ? "Show run context" : "Collapse run context"}
-      </button>
     </div>
   );
 }

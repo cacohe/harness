@@ -15,7 +15,7 @@ function uiPreferences(directory) {
     };
   }
   function panels(value) {
-    return { sessions: value?.sessions === true, context: value?.context === true };
+    return { sessions: value?.sessions === true, context: value?.context !== false };
   }
   const legacyAppearance = join(directory, "appearance.json");
   const legacyPanels = join(directory, "panels.json");
