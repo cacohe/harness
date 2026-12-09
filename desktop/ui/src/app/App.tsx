@@ -112,7 +112,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
         <div className="shell__brand"><h1>Harness</h1></div>
         <DesktopContext client={client} refreshVersion={contextVersion} />
         <div className="shell__actions">
-          <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Model and project settings</button>
+          <button type="button" title="Closes the workbench and restarts the local service" onClick={() => window.harnessDesktop?.openSettings()}>Project folders and advanced settings</button>
           <Appearance />
         </div>
         {!controller.selectedSessionId || controller.loading || controller.error ? <ModelSettings client={client} onSaved={refreshContext} /> : null}

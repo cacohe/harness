@@ -24,6 +24,17 @@ it.each([
   expect(screen.queryByText(/unsafe raw detail/)).toBeNull();
 });
 
+it("opens in-app model settings for a model failure", () => {
+  const onOpenModelSettings = vi.fn();
+  render(<RunFeedback onOpenModelSettings={onOpenModelSettings} currentRun={{ ...controller, run: {
+    ...run, status: "failed", failure: { code: "model_failed", message: "unsafe" },
+  } }} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Open model settings" }));
+
+  expect(onOpenModelSettings).toHaveBeenCalledOnce();
+});
+
 it("shows completion and the result artifact beside the conversation", () => {
   render(<RunFeedback currentRun={{ ...controller, run: { ...run, final_artifacts: [{
     artifact_id: "123", media_type: "text/plain", size_bytes: 12, sha256: "456", name: "report.txt",

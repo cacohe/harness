@@ -30,3 +30,17 @@ it("tests the draft without saving, then clears the key on save", async () => {
   expect(await screen.findByText("Settings saved for the next run.")).toBeVisible();
   expect(writes).toEqual(["POST", "PUT"]);
 });
+
+it("opens from a failed run without invoking native settings", async () => {
+  const stored = { model: "deepseek/deepseek-chat", api_base: "https://api.deepseek.com/v1", credential: "Saved key", source: "Project configuration", needs_key: false };
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(stored));
+  const client = new ApiClient({ token: "token", expiresAt: "2099-01-01T00:00:00Z" }, fetcher);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.open = true; } });
+
+  const { rerender } = render(<ModelSettings client={client} openRequest={0} />);
+  await screen.findByRole("button", { name: "Model settings" });
+  rerender(<ModelSettings client={client} openRequest={1} />);
+
+  expect(await screen.findByRole("dialog")).toHaveAttribute("open");
+  expect(screen.getByLabelText("Model")).toHaveValue("deepseek/deepseek-chat");
+});

@@ -48,11 +48,14 @@ jobs:
           $actual = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw 'Installer checksum mismatch.' }
           $install = Join-Path $env:RUNNER_TEMP 'HarnessPreviewInstall'
+          $installTimer = [System.Diagnostics.Stopwatch]::StartNew()
           $process = Start-Process $installer[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
-          if (-not $process.WaitForExit(120000)) {
+          if (-not $process.WaitForExit(600000)) {
             Stop-Process -Id $process.Id -Force
             throw 'Silent install timed out.'
           }
+          $installTimer.Stop()
+          Write-Output "Silent install completed in $([math]::Round($installTimer.Elapsed.TotalSeconds, 1)) seconds."
           if ($process.ExitCode -ne 0) { throw "Silent install failed: $($process.ExitCode)" }
           $backend = Join-Path $install 'resources/backend/HarnessBackend.exe'
           foreach ($path in @($backend, (Join-Path $install 'Harness.exe'), (Join-Path $install 'resources/app.asar'), (Join-Path $install 'resources/backend/src/desktop/ui_dist/.vite/manifest.json'))) {

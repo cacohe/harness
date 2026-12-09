@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiClient, ApiError } from "../api/client";
 
 type Preferences = {
@@ -10,8 +10,13 @@ type Preferences = {
   revision?: string;
 };
 
-export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?: () => void }) {
+export function ModelSettings({ client, onSaved, openRequest = 0 }: {
+  client: ApiClient;
+  onSaved?: () => void;
+  openRequest?: number;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const handledOpenRequest = useRef(0);
   const [saved, setSaved] = useState<Preferences | null>(null);
   const [model, setModel] = useState("");
   const [base, setBase] = useState("");
@@ -21,6 +26,15 @@ export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
+
+  const open = useCallback(() => {
+    setModel(saved?.model ?? "");
+    setBase(saved?.api_base ?? "");
+    setKey("");
+    setRemove(false);
+    setMessage(loadError ? "Could not load preferences. Enter settings to replace them." : "");
+    dialog.current?.showModal();
+  }, [saved, loadError]);
 
   useEffect(() => {
     let active = true;
@@ -35,14 +49,11 @@ export function ModelSettings({ client, onSaved }: { client: ApiClient; onSaved?
     return () => { active = false; };
   }, [client]);
 
-  function open() {
-    setModel(saved?.model ?? "");
-    setBase(saved?.api_base ?? "");
-    setKey("");
-    setRemove(false);
-    setMessage(loadError ? "Could not load preferences. Enter settings to replace them." : "");
-    dialog.current?.showModal();
-  }
+  useEffect(() => {
+    if (!openRequest || openRequest === handledOpenRequest.current || (!saved && !loadError)) return;
+    handledOpenRequest.current = openRequest;
+    open();
+  }, [openRequest, saved, loadError, open]);
 
   function changeModel(value: string) {
     if (value.split("/", 1)[0] !== model.split("/", 1)[0]) {

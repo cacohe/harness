@@ -192,7 +192,13 @@ class LiteLLMModelGateway:
             raise ModelNotFoundError("Model or endpoint was not found") from None
         except (litellm.Timeout, TimeoutError):
             raise ModelTimeoutError("Model request timed out") from None
-        except (litellm.APIConnectionError, ConnectionError):
+        except litellm.APIConnectionError as error:
+            # LiteLLM also uses APIConnectionError for local tokenizer failures.
+            # A frozen package missing tiktoken plugins is not a network outage.
+            if "Unknown encoding " in str(error) and "Plugins found:" in str(error):
+                raise ModelTransportError("Model request failed") from None
+            raise ModelConnectionError("Could not reach the model provider") from None
+        except ConnectionError:
             raise ModelConnectionError("Could not reach the model provider") from None
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ModelProtocolError("Model response was invalid") from None

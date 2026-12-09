@@ -31,7 +31,6 @@ def create_default_configuration(path: Path) -> ConfigurationSnapshot:
         document["server"] = {"port": 8765}
         document["model"] = {
             "name": "openai/gpt-4o-mini",
-            "credential": "env:OPENAI_API_KEY",
         }
         with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as output:
             temporary = Path(output.name)

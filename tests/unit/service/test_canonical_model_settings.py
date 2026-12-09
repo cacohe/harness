@@ -202,14 +202,15 @@ def test_failed_save_cannot_retire_other_profiles_current_credential(tmp_path, m
     monkeypatch.setattr(model_settings, "_vault", Vault)
     shared = tmp_path / "shared"
     shared.mkdir()
+    shared_toml = str(shared).replace("\\", "\\\\")
     source_a = tmp_path / "a.toml"
     source_b = tmp_path / "b.toml"
     source_a.write_text(
-        f'schema_version = 1\nprofile_id = "alice"\ndata_root = "{shared}"\n'
+        f'schema_version = 1\nprofile_id = "alice"\ndata_root = "{shared_toml}"\n'
         '[model]\nname = "openai/a"\n'
     )
     source_b.write_text(
-        f'schema_version = 1\nprofile_id = "bob"\ndata_root = "{shared}"\n'
+        f'schema_version = 1\nprofile_id = "bob"\ndata_root = "{shared_toml}"\n'
         '[model]\nname = "openai/b"\n'
     )
     database = shared / "control.db"
