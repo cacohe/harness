@@ -107,8 +107,8 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
 
   useEffect(() => {
     function handleOverlayKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || document.querySelector("dialog[open], .appearance[open]")
-        || (event.target instanceof Element && event.target.closest("dialog"))) return;
+      if (event.defaultPrevented || (event.target instanceof Element
+        && event.target.closest("dialog, .appearance[open]"))) return;
       const contextOverlay = !contextCollapsed && window.matchMedia?.("(max-width: 1120px)").matches;
       const sessionsOverlay = !sessionsCollapsed && window.matchMedia?.("(max-width: 720px)").matches;
       if (event.key === "Tab") {

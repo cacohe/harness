@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { ApiClient } from "../api/client";
 import type { DesktopSession } from "../api/schema";
 import type { SessionController } from "../sessions/useSessions";
+import { Appearance } from "../app/Appearance";
 import { Workbench } from "./Workbench";
 
 const credential: DesktopSession = { token: "token", expiresAt: "2099-01-01T00:00:00Z" };
@@ -136,6 +137,43 @@ describe("Workbench", () => {
     expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
     expect(sessionsToggle).toHaveFocus();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps drawer keyboard controls working when Appearance is open elsewhere", () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).includes("/timeline")
+        ? Response.json({ interactions: [], next_before_sequence: null })
+        : Response.json(null));
+    const sessions: SessionController = {
+      loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
+      creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
+    };
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+      render(<><Appearance /><Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" /></>);
+      fireEvent.click(screen.getByText("Appearance", { selector: "summary" }));
+      expect(document.querySelector(".appearance[open]")).toBeInTheDocument();
+
+      const sessionsToggle = screen.getByRole("button", { name: "Show sessions" });
+      fireEvent.click(sessionsToggle);
+      const newSession = screen.getByRole("button", { name: /New session/ });
+      expect(newSession).toHaveFocus();
+      expect(fireEvent.keyDown(newSession, { key: "Tab" })).toBe(false);
+      fireEvent.keyDown(newSession, { key: "Escape" });
+      expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
+      expect(sessionsToggle).toHaveFocus();
+
+      const contextToggle = screen.getByRole("button", { name: "Show run context" });
+      fireEvent.click(contextToggle);
+      const context = screen.getByRole("complementary", { name: "Run context" });
+      expect(context).toHaveFocus();
+      expect(fireEvent.keyDown(context, { key: "Tab" })).toBe(false);
+      fireEvent.keyDown(context, { key: "Escape" });
+      expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
+      expect(contextToggle).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps the bounded approval preview and controls in a conversation with collapsed context", async () => {
