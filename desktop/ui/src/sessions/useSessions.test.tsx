@@ -17,6 +17,8 @@ const sessionsPayload = {
       title: "A",
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T01:00:00Z",
+      workspace_id: null,
+      pinned: false,
     },
     {
       session_id: "session-b",
@@ -24,6 +26,8 @@ const sessionsPayload = {
       title: "B",
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T02:00:00Z",
+      workspace_id: null,
+      pinned: false,
     },
   ],
 };
@@ -33,6 +37,30 @@ function json(value: unknown): Response {
 }
 
 describe("useSessions", () => {
+  it("searches the server and keeps archive and rename actions durable", async () => {
+    const first = sessionsPayload.sessions[0];
+    const second = sessionsPayload.sessions[1];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.startsWith("/v1/sessions?") && path.includes("q=needle")) return json({ sessions: [first] });
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [second, first] });
+      if (path === "/v1/sessions/session-b" && init?.method === "PATCH") return json({ ...second, title: "Renamed" });
+      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") return new Response(null, { status: 204 });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.renameSession("session-b", "Renamed"));
+    expect(result.current.sessions[0].title).toBe("Renamed");
+    await act(() => result.current.archiveSession("session-b"));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-a"]);
+    expect(result.current.selectedSessionId).toBe("session-a");
+    act(() => result.current.setQuery("needle"));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=needle"))).toBe(true));
+  });
   it("creates and selects the first session explicitly", async () => {
     const created = {
       session_id: "session-new",
@@ -40,6 +68,8 @@ describe("useSessions", () => {
       title: null,
       created_at: "2026-12-01T03:00:00Z",
       updated_at: "2026-12-01T03:00:00Z",
+      workspace_id: null,
+      pinned: false,
     };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });
@@ -74,6 +104,8 @@ describe("useSessions", () => {
       title: null,
       created_at: "2026-12-01T03:00:00Z",
       updated_at: "2026-12-01T03:00:00Z",
+      workspace_id: null,
+      pinned: false,
     };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });

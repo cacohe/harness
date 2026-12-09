@@ -28,6 +28,7 @@ function applyAppearance(mode: ThemeMode, accent: Accent) {
 export function Appearance() {
   const [mode, setMode] = useState<ThemeMode>(storedMode);
   const [accent, setAccent] = useState<Accent>(storedAccent);
+  const [notifications, setNotifications] = useState(() => window.harnessDesktop?.getNotificationsEnabled?.() ?? true);
 
   useEffect(() => {
     applyAppearance(mode, accent);
@@ -73,6 +74,10 @@ export function Appearance() {
           {accents.map((value) => <button key={value} type="button" className={`appearance__swatch appearance__swatch--${value}`}
             aria-label={value[0].toUpperCase() + value.slice(1)} aria-pressed={accent === value} onClick={() => selectAccent(value)} />)}
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>Desktop notifications</legend>
+        <label><input type="checkbox" checked={notifications} onChange={(event) => { setNotifications(event.target.checked); window.harnessDesktop?.setNotificationsEnabled?.(event.target.checked); }} /> Notify when a task completes or needs approval</label>
       </fieldset>
     </div>
   </details>;

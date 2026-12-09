@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
+import type { ApiClient } from "../api/client";
 
 import { RunFeedback, ToolBatch } from "./RunFeedback";
 
@@ -14,13 +15,18 @@ type ConversationProps = {
   clearMessage: (revision: number) => void;
   onAccepted: () => void;
   onOpenModelSettings?: () => void;
+  client?: ApiClient;
+  model?: string;
+  project?: string;
+  readOnlyReason?: string;
 };
 
-export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted, onOpenModelSettings }: ConversationProps) {
+export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted, onOpenModelSettings, client, model, project, readOnlyReason }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const latestSequence = timeline.interactions.at(-1)?.sequence_through;
-  const canSend = !currentRun.busy && (!currentRun.run || currentRun.run.terminal);
+  const canSend = !readOnlyReason && !currentRun.busy && (!currentRun.run || currentRun.run.terminal);
+  const seenToolIds = new Set(timeline.interactions.flatMap((interaction) => interaction.kind === "tool_batch" ? interaction.tools.map((tool) => tool.tool_call_id) : []));
 
   useLayoutEffect(() => {
     const container = scrollRef.current;
@@ -62,7 +68,7 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
           {timeline.interactions.map((interaction) => (
             <Interaction key={`${interaction.sequence_from}-${interaction.sequence_through}`} interaction={interaction} />
           ))}
-          <RunFeedback currentRun={currentRun} onOpenModelSettings={onOpenModelSettings} />
+          <RunFeedback currentRun={currentRun} onOpenModelSettings={onOpenModelSettings} seenToolIds={seenToolIds} client={client} />
         </div>
       </div>
       <form className="composer" onSubmit={(event) => {
@@ -78,8 +84,10 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
           }
         });
       }}>
+        {readOnlyReason ? <p role="status" className="composer__read-only">{readOnlyReason}</p> : null}
+        {project || model ? <div className="composer__context"><span>{project || "No project"}{project && project !== "Unassigned" ? " · shared checkout" : ""}</span>{model ? <span>{model}</span> : null}</div> : null}
         <label htmlFor="message">Message</label>
-        <textarea id="message" rows={3} placeholder="Message Harness…" value={message} onChange={(event) => setMessage(event.target.value)}
+        <textarea id="message" rows={3} placeholder="Message Harness…" value={message} disabled={!!readOnlyReason} onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();

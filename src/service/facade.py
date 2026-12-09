@@ -227,6 +227,12 @@ class LocalAgentService:
         on_accept: Callable[[RunState], None] | None = None,
     ) -> RunState:
         record = await self._owned(session_id)
+        if await self.store.is_archived(session_id, record.profile_id):
+            raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+        if record.workspace_id is not None and not any(
+            workspace.workspace_id == record.workspace_id for workspace in self.workspaces
+        ):
+            raise ValueError("Session project is no longer authorized")
         async with self._scope_lock:
             await self._check_checkout_available(record)
             self._scope_reservations[session_id] = record.workspace_id

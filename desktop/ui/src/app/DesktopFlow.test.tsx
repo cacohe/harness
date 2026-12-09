@@ -61,7 +61,7 @@ it.each([false, true])("refreshes the execution context after saving a different
   let activeModel = "openai/old";
   const sessions = activeSession ? [{
     session_id: "session", profile_id: "default", title: "Conversation",
-    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+    created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", workspace_id: null, pinned: false,
   }] : [];
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     if (url === "/v1/context") {
@@ -89,7 +89,7 @@ it.each([false, true])("refreshes the execution context after saving a different
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
   expect(await screen.findByText("Settings saved for the next run.")).toBeVisible();
-  expect(await screen.findByText("anthropic/new")).toBeVisible();
+  expect(await within(screen.getByLabelText("Execution context")).findByText("anthropic/new")).toBeVisible();
   await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url === "/v1/context")).toHaveLength(2));
 });
 

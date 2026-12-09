@@ -21,8 +21,8 @@ function uiPreferences(directory) {
   const legacyPanels = join(directory, "panels.json");
   const saved = read(filename);
   let values = existsSync(filename)
-    ? { appearance: appearance(saved?.appearance), panels: panels(saved?.panels) }
-    : { appearance: appearance(read(legacyAppearance)), panels: panels(read(legacyPanels)) };
+    ? { appearance: appearance(saved?.appearance), panels: panels(saved?.panels), notifications: saved?.notifications !== false }
+    : { appearance: appearance(read(legacyAppearance)), panels: panels(read(legacyPanels)), notifications: true };
   function persist(next) {
     const temporary = filename + "." + randomUUID();
     try {
@@ -48,6 +48,12 @@ function uiPreferences(directory) {
     setPanel(panel, collapsed) {
       if (!Object.hasOwn(values.panels, panel) || typeof collapsed !== "boolean") return;
       persist({ ...values, panels: { ...values.panels, [panel]: collapsed } });
+    },
+    getNotifications() { return values.notifications; },
+    setNotifications(enabled) {
+      if (typeof enabled !== "boolean") return false;
+      persist({ ...values, notifications: enabled });
+      return true;
     },
   };
 }

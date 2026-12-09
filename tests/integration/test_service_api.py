@@ -196,6 +196,49 @@ def test_project_changes_routes_require_bound_authorized_git_project(tmp_path):
     asyncio.run(scenario())
 
 
+def test_project_checkout_reservation_survives_pending_approval_and_restart(tmp_path):
+    async def scenario():
+        workspace = tmp_path / "project"
+        workspace.mkdir()
+
+        class Model:
+            async def complete(self, request):
+                if any(message.content == "first" for message in request.messages):
+                    return ModelResponse(tool_calls=(ModelToolCall(
+                        "approval-call", "apply_patch",
+                        json.dumps({"path": "pending.txt", "sha256_before": "missing", "patch": "--- /dev/null\n+++ b/pending.txt\n@@ -0,0 +1,1 @@\n+pending\n"}),
+                    ),))
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(tmp_path / "runs.db", tmp_path / "tools.db", tmp_path / "control.db", tmp_path / "artifacts"),
+            "test/model", workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        first = await service.create_session(workspace_id="project")
+        second = await service.create_session(workspace_id="project")
+        state = await service.start_submission(first.session_id, "first", "first-submission")
+        async with asyncio.timeout(5):
+            while (head := await service.current_run(first.session_id)).status.value != "waiting_approval":
+                await asyncio.sleep(0.01)
+        assert head is not None
+        with pytest.raises(RuntimeBusyError):
+            await service.start_submission(second.session_id, "second", "second-submission")
+        await service.close()
+
+        reopened = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            with pytest.raises(RuntimeBusyError):
+                await reopened.start_submission(second.session_id, "second", "second-submission")
+            await reopened.cancel(first.session_id, state.run_id.value)
+            finished = await reopened.submit(second.session_id, "second", "second-submission")
+            assert finished.status.terminal
+        finally:
+            await reopened.close()
+
+    asyncio.run(scenario())
+
+
 def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
     from src.service.api import create_app
 

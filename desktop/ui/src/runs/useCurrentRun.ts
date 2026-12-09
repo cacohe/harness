@@ -25,8 +25,20 @@ export function useCurrentRun(
   const [notice, setNotice] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const followerRef = useRef<AbortController | null>(null);
+  const notifiedRef = useRef("");
   const authoritativeRun = initialRun?.session_id === sessionId ? initialRun : null;
   const run = override === undefined ? authoritativeRun : override;
+
+  function notify(projection: RunView) {
+    const status = projection.status === "waiting_approval" ? "approval"
+      : projection.status === "completed" ? "completed"
+      : projection.status === "failed" ? "failed" : null;
+    const key = `${projection.run_id}:${status}`;
+    if (status && notifiedRef.current !== key) {
+      notifiedRef.current = key;
+      window.harnessDesktop?.notifyRun?.(sessionId, projection.run_id, status);
+    }
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -50,9 +62,20 @@ export function useCurrentRun(
       { sessionId, runId: current.run_id, submissionId: current.submission_id },
       null,
       controller.signal,
+      (projection) => {
+        if (!mountedRef.current || controller.signal.aborted) return;
+        notify(projection);
+        setOverride((previous) => {
+          if (!previous || previous.run_id !== projection.run_id) return projection;
+          if (projection.journal_version < previous.journal_version
+            || projection.journal_version === previous.journal_version && projection.journal_sequence <= previous.journal_sequence) return previous;
+          return projection;
+        });
+      },
     ).then(async (settled) => {
       if (!mountedRef.current || controller.signal.aborted) return;
       setOverride(settled);
+      notify(settled);
       await refreshTimeline();
     }).catch(() => {
       if (!controller.signal.aborted && mountedRef.current) {
@@ -74,6 +97,7 @@ export function useCurrentRun(
     if (!mountedRef.current) return;
     followerRef.current?.abort();
     setOverride(result);
+    if (result) notify(result);
     await refreshTimeline();
     if (!mountedRef.current) return;
     if (result) void follow(result);

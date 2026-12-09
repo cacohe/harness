@@ -16,6 +16,8 @@ export type SessionView = {
   created_at: string;
   updated_at: string;
   archived: boolean;
+  workspace_id: string | null;
+  pinned: boolean;
 };
 
 export type TaskView = {
@@ -106,7 +108,7 @@ export function decodeSessionsResponse(value: unknown): SessionView[] {
 }
 
 export function decodeSessionView(value: unknown): SessionView {
-  const source = record(value, ["created_at", "profile_id", "session_id", "title", "updated_at"]);
+  const source = record(value, ["created_at", "profile_id", "session_id", "title", "updated_at", "workspace_id", "pinned"]);
   return {
     session_id: text(source.session_id),
     profile_id: text(source.profile_id),
@@ -114,6 +116,8 @@ export function decodeSessionView(value: unknown): SessionView {
     created_at: timestamp(source.created_at),
     updated_at: timestamp(source.updated_at),
     archived: false,
+    workspace_id: nullableText(source.workspace_id),
+    pinned: boolean(source.pinned),
   };
 }
 

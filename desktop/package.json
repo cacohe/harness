@@ -18,6 +18,7 @@
       "main.cjs",
       "preload.cjs",
       "preferences.cjs",
+      "notification.cjs",
       "package.json"
     ],
     "directories": {

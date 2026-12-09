@@ -7,6 +7,13 @@ import { Appearance } from "../app/Appearance";
 import { Workbench } from "./Workbench";
 
 const credential: DesktopSession = { token: "token", expiresAt: "2099-01-01T00:00:00Z" };
+const controllerDefaults: SessionController = {
+  loading: false, error: null, sessions: [], tasks: [], selectedSessionId: null, currentRun: null,
+  creating: false, mutationError: null, query: "", setQuery: vi.fn(), view: "active", setView: vi.fn(),
+  sort: "recent", setSort: vi.fn(), hasMore: false, loadMore: vi.fn(),
+  selectSession: vi.fn(), createSession: vi.fn(), renameSession: vi.fn(), pinSession: vi.fn(),
+  archiveSession: vi.fn(), restoreSession: vi.fn(), assignProject: vi.fn(), refreshSessionTitle: vi.fn(),
+};
 
 describe("Workbench", () => {
   it("sends with Enter, keeps Shift+Enter for a newline, and ignores composing Enter", async () => {
@@ -17,10 +24,11 @@ describe("Workbench", () => {
       return Response.json(null);
     });
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
       creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
     };
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
     const composer = screen.getByLabelText("Message");
     fireEvent.change(composer, { target: { value: "Hello" } });
     fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
@@ -57,6 +65,7 @@ describe("Workbench", () => {
     );
     const client = new ApiClient(credential, fetcher);
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false,
       error: null,
       sessions: [
@@ -67,6 +76,8 @@ describe("Workbench", () => {
           created_at: "2026-12-01T00:00:00Z",
           updated_at: "2026-12-01T01:00:00Z",
           archived: false,
+          workspace_id: null,
+          pinned: false,
         },
       ],
       tasks: [],
@@ -79,7 +90,7 @@ describe("Workbench", () => {
       mutationError: null,
     };
 
-    const { rerender } = render(<Workbench client={client} sessions={sessions} selectedSessionId="session" />);
+    const { rerender } = render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={client} sessions={sessions} selectedSessionId="session" />);
 
     expect(await screen.findByText("<b>literal user text</b>")).toBeVisible();
     expect(document.querySelector("b")).toBeNull();
@@ -94,10 +105,10 @@ describe("Workbench", () => {
     expect(localStorage.getItem("harness.run-context-collapsed")).toBe("true");
 
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "准备发布" } });
-    rerender(<Workbench client={client} sessions={sessions} selectedSessionId="another" />);
+    rerender(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={client} sessions={sessions} selectedSessionId="another" />);
     expect(screen.getByLabelText("Message")).toHaveValue("");
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Another task" } });
-    rerender(<Workbench client={client} sessions={sessions} selectedSessionId="session" />);
+    rerender(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={client} sessions={sessions} selectedSessionId="session" />);
     expect(screen.getByLabelText("Message")).toHaveValue("准备发布");
     await screen.findByText("assistant response");
   });
@@ -108,11 +119,12 @@ describe("Workbench", () => {
         ? Response.json({ interactions: [], next_before_sequence: null })
         : Response.json(null));
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
       creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
     };
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
     expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Run context" })).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: "Show run context" });
@@ -132,7 +144,9 @@ describe("Workbench", () => {
     expect(screen.getByRole("navigation", { name: "Sessions" })).toBeVisible();
     const newSession = screen.getByRole("button", { name: /New session/ });
     expect(newSession).toHaveFocus();
-    expect(fireEvent.keyDown(newSession, { key: "Tab" })).toBe(false);
+    const lastControl = within(screen.getByRole("region", { name: "project" })).getByRole("button");
+    lastControl.focus();
+    expect(fireEvent.keyDown(lastControl, { key: "Tab" })).toBe(false);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
     expect(sessionsToggle).toHaveFocus();
@@ -145,12 +159,13 @@ describe("Workbench", () => {
         ? Response.json({ interactions: [], next_before_sequence: null })
         : Response.json(null));
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session", currentRun: null,
       creating: false, mutationError: null, selectSession: vi.fn(), createSession: vi.fn(), refreshSessionTitle: vi.fn(),
     };
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     try {
-      render(<><Appearance /><Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" /></>);
+      render(<><Appearance /><Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" /></>);
       fireEvent.click(screen.getByText("Appearance", { selector: "summary" }));
       expect(document.querySelector(".appearance[open]")).toBeInTheDocument();
 
@@ -158,7 +173,9 @@ describe("Workbench", () => {
       fireEvent.click(sessionsToggle);
       const newSession = screen.getByRole("button", { name: /New session/ });
       expect(newSession).toHaveFocus();
-      expect(fireEvent.keyDown(newSession, { key: "Tab" })).toBe(false);
+      const lastControl = within(screen.getByRole("region", { name: "project" })).getByRole("button");
+      lastControl.focus();
+      expect(fireEvent.keyDown(lastControl, { key: "Tab" })).toBe(false);
       fireEvent.keyDown(newSession, { key: "Escape" });
       expect(screen.queryByRole("navigation", { name: "Sessions" })).not.toBeInTheDocument();
       expect(sessionsToggle).toHaveFocus();
@@ -188,6 +205,7 @@ describe("Workbench", () => {
       throw new Error(`unexpected URL ${String(url)}`);
     });
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false,
       error: null,
       sessions: [],
@@ -224,7 +242,7 @@ describe("Workbench", () => {
       mutationError: null,
     };
 
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
 
     expect(screen.queryByRole("complementary", { name: "Run context" })).toBeNull();
     expect(within(screen.getByRole("banner")).getByText("Approval required")).toBeVisible();
@@ -253,11 +271,12 @@ describe("Workbench", () => {
       return Response.json(lastRun);
     });
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session",
       currentRun: null, creating: false, mutationError: null, selectSession: vi.fn(),
       createSession: vi.fn(), refreshSessionTitle: vi.fn(),
     };
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
     expect(await screen.findByText("What would you like to work on?")).toBeVisible();
     const composer = screen.getByLabelText("Message");
     const send = screen.getByRole("button", { name: "Send" });
@@ -300,11 +319,12 @@ describe("Workbench", () => {
       return Response.json(run);
     });
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false, error: null, sessions: [], tasks: [], selectedSessionId: "session",
       currentRun: null, creating: false, mutationError: null, selectSession: vi.fn(),
       createSession: vi.fn(), refreshSessionTitle: vi.fn(),
     };
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
     const composer = screen.getByLabelText("Message");
     fireEvent.change(composer, { target: { value: "foo" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -335,6 +355,7 @@ describe("Workbench", () => {
       throw new Error(`unexpected URL ${String(url)}`);
     });
     const sessions: SessionController = {
+      ...controllerDefaults,
       loading: false,
       error: null,
       mutationError: null,
@@ -347,7 +368,7 @@ describe("Workbench", () => {
       refreshSessionTitle: vi.fn(),
       creating: false,
     };
-    render(<Workbench client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId="session" />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Retry history" }));
 

@@ -1,7 +1,8 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session } = require("electron");
 const { join } = require("node:path");
 const { uiPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
+const { notificationBody } = require("./notification.cjs");
 
 function readLaunchUrl() {
   const input = readFileSync(0, "utf8").trim();
@@ -40,6 +41,7 @@ async function openWindow() {
     minHeight: 560,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#15191f" : "#fcfcfb",
     show: false,
+    autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       session: browserSession,
       preload: join(__dirname, "preload.cjs"),
@@ -80,6 +82,29 @@ async function openWindow() {
     } catch {
       console.error("Harness could not save the appearance preference.");
     }
+  });
+  ipcMain.on("harness:read-notifications", (event) => {
+    event.returnValue = !!fromWorkbench(event) && ui.getNotifications();
+  });
+  ipcMain.on("harness:write-notifications", (event, enabled) => {
+    if (fromWorkbench(event)) ui.setNotifications(enabled);
+  });
+  const notified = new Set();
+  ipcMain.on("harness:notify-run", (event, sessionId, runId, status) => {
+    if (!fromWorkbench(event) || !ui.getNotifications() || window.isFocused() || !Notification.isSupported()) return;
+    const body = notificationBody(sessionId, runId, status);
+    if (!body) return;
+    const key = `${sessionId}:${runId}:${status}`;
+    if (notified.has(key)) return;
+    if (notified.size > 512) notified.clear();
+    notified.add(key);
+    const notice = new Notification({ title: "Harness", body });
+    notice.on("click", () => {
+      window.show();
+      window.focus();
+      window.webContents.send("harness:open-session", sessionId);
+    });
+    notice.show();
   });
 
   let confirming = false;

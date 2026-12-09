@@ -73,3 +73,24 @@ it("returns a pending approval on the first settled stream", async () => {
   expect(await followRun(client, identity, null, new AbortController().signal)).toEqual(pending);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it("publishes increasing live projections before the stream settles", async () => {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const source = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+  const projection = {
+    run_id: "run", session_id: "session", submission_id: "submission", status: "running", terminal: false,
+    journal_version: 2, journal_sequence: 3, pending_tool_call_id: null, tool_calls: [], final_text: null,
+    final_artifacts: [], truncated: false, failure: null,
+  };
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+    String(url).includes("/events") ? new Response(source) : Response.json({ ...projection, status: "completed", terminal: true, journal_version: 3 }));
+  const client = new ApiClient({ token: "token", expiresAt: "2099-01-01T00:00:00Z" }, fetcher);
+  const delivered = vi.fn();
+  const pending = followRun(client, { runId: "run", sessionId: "session", submissionId: "submission" }, null, new AbortController().signal, delivered);
+  controller?.enqueue(encoder.encode(`id: 1\ndata: ${JSON.stringify(event)}\n\n`));
+  await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce());
+  controller?.enqueue(encoder.encode(`id: 2\ndata: ${JSON.stringify({ ...event, event_id: 2, journal_version: 1 })}\n\n`));
+  controller?.close();
+  expect((await pending).status).toBe("completed");
+  expect(delivered).toHaveBeenCalledOnce();
+});

@@ -89,7 +89,9 @@ class SessionRecord:
 
 
 def _session_record(row: tuple[Any, ...]) -> SessionRecord:
-    return SessionRecord(*row[:6], bool(row[6]))
+    return SessionRecord(
+        row[0], row[1], row[2], row[3], row[4], row[5], bool(row[6])
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,6 +458,14 @@ class SQLiteControlStore:
             return True
 
         return await self._run(write)
+
+    async def is_archived(self, session_id: str, profile_id: str) -> bool:
+        SessionId(session_id)
+        ProfileId(profile_id)
+        return await self._run(lambda db: db.execute(
+            "SELECT 1 FROM archived_sessions JOIN sessions USING (session_id) WHERE session_id = ? AND profile_id = ?",
+            (session_id, profile_id),
+        ).fetchone() is not None)
 
     async def delete_session(self, session_id: str) -> bool:
         SessionId(session_id)

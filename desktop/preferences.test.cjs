@@ -17,6 +17,26 @@ test("appearance and panels share one user interface preference file", (t) => {
   assert.deepEqual(readdirSync(directory), ["ui.json"]);
 });
 
+test("desktop notification preference persists and validates writes", (t) => {
+  const { uiPreferences } = require("./preferences.cjs");
+  const directory = mkdtempSync(join(tmpdir(), "harness-notify-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const first = uiPreferences(directory);
+  assert.equal(first.getNotifications(), true);
+  assert.equal(first.setNotifications(false), true);
+  assert.equal(first.setNotifications("off"), false);
+  assert.equal(uiPreferences(directory).getNotifications(), false);
+});
+
+test("notification payload contains only a fixed status message", () => {
+  const { notificationBody } = require("./notification.cjs");
+  assert.equal(notificationBody("session-1", "run-1", "approval"), "A task needs your approval.");
+  assert.equal(notificationBody("session-1", "run-1", "completed"), "A task has completed.");
+  assert.equal(notificationBody("../../secret", "run-1", "completed"), null);
+  assert.equal(notificationBody("session-1", "../../secret", "completed"), null);
+  assert.equal(notificationBody("session-1", "run-1", "unknown"), null);
+});
+
 test("new desktop installs hide run details but preserve an explicit expanded choice", (t) => {
   const { uiPreferences } = require("./preferences.cjs");
   const directory = mkdtempSync(join(tmpdir(), "harness-ui-default-panel-"));
