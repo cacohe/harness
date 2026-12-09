@@ -86,6 +86,29 @@
 **Interfaces:**
 - Consumes: Tasks 1–3 的验证结果。
 
-- [ ] **Step 1: 更新 PR 验证说明和兼容范围**，保留 #40/#41 的准确关闭条件。
-- [ ] **Step 2: 在两个 inline review thread 分别回复实现与范围依据。**
-- [ ] **Step 3: 提交、推送并等待全部 CI 通过。**
+- [x] **Step 1: 更新 PR 验证说明和兼容范围**，保留 #40/#41 的准确关闭条件。
+- [x] **Step 2: 在两个 inline review thread 分别回复实现与范围依据。**
+- [x] **Step 3: 提交、推送并等待全部 CI 通过。**
+
+### Task 5: 冻结包凭据与 DeepSeek 请求验收
+
+**Files:**
+- Modify: `src/desktop/packaged_main.py`
+- Modify: `tests/unit/desktop/test_packaged_main.py`
+- Create: `scripts/windows_release_smoke_provider.py`
+- Create: `tests/unit/desktop/test_windows_release_smoke_provider.py`
+- Modify: `.github/workflows/windows-desktop.yml`
+- Modify: `docs/windows-desktop-preview.md`
+
+**Interfaces:**
+- Produces: `HarnessBackend.exe --release-smoke-test`，只读取当前 canonical 配置，只允许 `deepseek/...` 与 HTTP loopback API Base，并通过 `CanonicalModelSettings.active_preferences()` 和 `ResolvedModel.gateway()` 发出请求。
+- Produces: `scripts/windows_release_smoke_provider.py --port-file <path> --requests 2`，从 `HARNESS_RELEASE_SMOKE_KEY` 读取期望 credential，在 loopback 随机端口提供 OpenAI-compatible chat completion。
+- Consumes: Windows workflow 预置的 `%APPDATA%\harness\config.toml`、`agent-harness.model/<id>` WinVault 凭据，以及 provider 写出的端口文件。
+
+- [x] **Step 1: 写失败测试**：在真实 loopback HTTP server 与 fake vault 下调用 `packaged_main.main(["--release-smoke-test"])`，断言 current keyring credential 被作为 bearer token 发送、模型为 `deepseek-chat`、响应为 `OK.`；另断言公网 API Base 被拒绝且报告不包含 secret。
+- [x] **Step 2: 验证 RED**：运行 `pytest tests/unit/desktop/test_packaged_main.py -q`，确认因新 CLI mode 尚不存在而失败。
+- [x] **Step 3: 最小实现**：在 `packaged_main.py` 增加 release smoke helper；只接受 DeepSeek + HTTP loopback，读取 `CanonicalModelSettings` 并通过真实 `LiteLLMModelGateway` 请求；错误报告只保留安全类别。
+- [x] **Step 4: 验证 GREEN**：重跑 packaged main 测试并确认通过。
+- [x] **Step 5: 写 fake provider 测试与实现**：验证 bearer token、`deepseek-chat`、请求次数和 OpenAI-compatible 响应；secret 仅从环境读取且不输出。
+- [x] **Step 6: 更新 Windows workflow**：同一 runner 用户写入临时 WinVault credential，启动 provider，安装并运行第一次 frozen smoke，覆盖安装后比较配置 SHA-256 并运行第二次 smoke，等待 provider 成功退出，最后删除临时 credential。
+- [ ] **Step 7: 更新文档与验证**：运行相关 Python suite、Ruff、workflow YAML/PowerShell 解析、`git diff --check`；推送后等待 `quality`、`windows-capabilities` 与 installer `build` 全部通过。

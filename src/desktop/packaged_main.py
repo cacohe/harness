@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from src.desktop.launcher import installed_electron_executable
 from src.service.config import default_config_path
@@ -54,11 +56,40 @@ def _self_test() -> None:
         installed_electron_executable(Path(sys.executable))
 
 
+def _release_smoke_test() -> None:
+    from src.core.context.model import ModelMessage, ModelRequest, ModelRole
+    from src.service.model_settings import CanonicalModelSettings
+
+    resolved, _ = CanonicalModelSettings(default_config_path()).active_preferences()
+    endpoint = resolved.endpoint
+    url = urlsplit(endpoint.api_base)
+    if (
+        endpoint.provider != "deepseek"
+        or url.scheme != "http"
+        or url.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or not resolved.key
+    ):
+        raise ValueError("Release smoke configuration is invalid.")
+    try:
+        response = asyncio.run(
+            resolved.gateway(32).complete(
+                ModelRequest((ModelMessage(ModelRole.USER, "Reply OK."),))
+            )
+        )
+    except Exception as error:
+        raise RuntimeError(f"Release smoke request failed: {type(error).__name__}") from None
+    if response.text != "OK.":
+        raise RuntimeError("Release smoke provider returned an unexpected response.")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     try:
         if args == ["--self-test"]:
             _self_test()
+            return 0
+        if args == ["--release-smoke-test"]:
+            _release_smoke_test()
             return 0
         if args:
             raise ValueError("Unsupported desktop launch argument")
@@ -71,11 +102,16 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("Desktop command failed")
         return 0
     except Exception as error:
-        if args == ["--self-test"]:
+        if args in (["--self-test"], ["--release-smoke-test"]):
             report = os.environ.get("HARNESS_SELFTEST_REPORT")
             if report:
                 try:
-                    Path(report).write_text(f"{type(error).__name__}: {error}", encoding="utf-8")
+                    message = (
+                        f"{type(error).__name__}: release smoke failed"
+                        if args == ["--release-smoke-test"]
+                        else f"{type(error).__name__}: {error}"
+                    )
+                    Path(report).write_text(message, encoding="utf-8")
                 except OSError:
                     pass
             return 1
