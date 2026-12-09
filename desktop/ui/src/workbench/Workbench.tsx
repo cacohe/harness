@@ -1,6 +1,5 @@
 import { useState } from "react";
 
-import { ModelSettings } from "../app/ModelSettings";
 import type { ApiClient } from "../api/client";
 import type { SessionController } from "../sessions/useSessions";
 import { useTimeline } from "../sessions/useTimeline";
@@ -17,10 +16,10 @@ export type WorkbenchProps = {
   client: ApiClient;
   sessions: SessionController;
   selectedSessionId: string;
-  onModelSettingsSaved?: () => void;
+  onOpenModelSettings?: () => void;
 };
 
-export function Workbench({ client, sessions, selectedSessionId, onModelSettingsSaved }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, onOpenModelSettings }: WorkbenchProps) {
   const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
   function setMessage(message: string) {
     setDrafts((current) => {
@@ -42,7 +41,7 @@ export function Workbench({ client, sessions, selectedSessionId, onModelSettings
 
   return (
     <SelectedSessionWorkbench
-      onModelSettingsSaved={onModelSettingsSaved}
+      onOpenModelSettings={onOpenModelSettings}
       key={selectedSessionId}
       message={drafts.get(selectedSessionId)?.message ?? ""}
       draftRevision={drafts.get(selectedSessionId)?.revision ?? 0}
@@ -55,7 +54,7 @@ export function Workbench({ client, sessions, selectedSessionId, onModelSettings
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModelSettingsSaved, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenModelSettings, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -63,7 +62,6 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModel
 }) {
   const timeline = useTimeline(client, selectedSessionId);
   const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
-  const [modelSettingsOpenRequest, setModelSettingsOpenRequest] = useState(0);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
     () => window.harnessDesktop?.getPanelCollapsed("sessions") ?? (localStorage.getItem(SESSIONS_KEY) === "true"),
   );
@@ -92,8 +90,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModel
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
       <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
-        onOpenModelSettings={() => setModelSettingsOpenRequest((request) => request + 1)}
-        settings={<ModelSettings client={client} onSaved={onModelSettingsSaved} openRequest={modelSettingsOpenRequest} />}
+        onOpenModelSettings={onOpenModelSettings}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);

@@ -16,7 +16,7 @@ export function SessionPane({ sessions }: { sessions: SessionController }) {
           onClick={() => void sessions.createSession()}
           disabled={sessions.creating}
         >
-          {sessions.creating ? "Creating…" : "+ New"}
+          {sessions.creating ? "Creating…" : "+ New session"}
         </button>
       </div>
       {sessions.mutationError ? <p role="alert">{sessions.mutationError}</p> : null}
