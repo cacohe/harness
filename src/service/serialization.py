@@ -163,6 +163,8 @@ def session_view(record: SessionRecord) -> dict[str, JsonValue]:
         "title": record.title,
         "created_at": record.created_at,
         "updated_at": record.updated_at,
+        "workspace_id": record.workspace_id,
+        "pinned": record.pinned,
     }
 
 

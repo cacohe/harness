@@ -100,10 +100,12 @@ class LocalAgentService:
                 else:
                     self._sessions[key] = (handle, count - 1)
 
-    async def create_session(self, *, title: str | None = None) -> SessionRecord:
+    async def create_session(self, *, title: str | None = None, workspace_id: str | None = None) -> SessionRecord:
+        if workspace_id is not None and not any(w.workspace_id == workspace_id for w in self.workspaces):
+            raise ValueError("Project is not authorized")
         identifier = self._ids.session()
         at = self._now()
-        record = SessionRecord(identifier.value, self._agent.profile_id.value, title, at, at)
+        record = SessionRecord(identifier.value, self._agent.profile_id.value, title, at, at, workspace_id)
         handle = await self._agent.open_session(identifier)
         try:
             return await self.store.upsert_session(record)
@@ -111,10 +113,12 @@ class LocalAgentService:
             await handle.close()
 
     async def list_sessions(
-        self, *, limit: int, before: str | None = None, archived: bool = False
+        self, *, limit: int, before: str | None = None, archived: bool = False,
+        q: str | None = None, workspace_id: str | None = None, sort: str = "recent",
     ) -> tuple[SessionRecord, ...]:
         records = await self.store.list_sessions(
-            limit=limit, before=before, profile_id=self._agent.profile_id.value, archived=archived
+            limit=limit, before=before, profile_id=self._agent.profile_id.value,
+            archived=archived, q=q, workspace_id=workspace_id, sort=sort,
         )
         result = []
         for record in records:
@@ -128,6 +132,29 @@ class LocalAgentService:
                         record = await self._record_title(record, entry.content, record.updated_at)
             result.append(record)
         return tuple(result)
+
+    async def update_session(
+        self, session_id: str, *, title: str | None = None,
+        pinned: bool | None = None, workspace_id: str | None = None,
+    ) -> SessionRecord:
+        record = await self._owned(session_id)
+        if workspace_id is not None:
+            if not any(w.workspace_id == workspace_id for w in self.workspaces):
+                raise ValueError("Project is not authorized")
+            if record.workspace_id is not None:
+                raise ValueError("Project is already assigned")
+            if session_id in self._sessions or any(key[0] == session_id for key in self._jobs):
+                raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+            head = await self._journal.load_head(SessionId(session_id))
+            if head.state is not None and not head.state.status.terminal:
+                raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
+        updated = await self.store.update_session(
+            session_id, self._agent.profile_id.value,
+            title=title, pinned=pinned, workspace_id=workspace_id,
+        )
+        if updated is None:
+            raise UnknownSessionError
+        return updated
 
     async def _record_title(self, record: SessionRecord, message: str, at: str) -> SessionRecord:
         try:

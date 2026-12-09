@@ -157,6 +157,12 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 response = await client.post("/v1/sessions", json={"title": "work"})
                 assert response.status_code == 201
                 session = response.json()["session_id"]
+                assert response.json()["workspace_id"] is None
+                renamed = await client.patch(f"/v1/sessions/{session}", json={"title": "Renamed", "pinned": True})
+                assert renamed.status_code == 200
+                assert renamed.json()["title"] == "Renamed" and renamed.json()["pinned"] is True
+                assert [item["session_id"] for item in (await client.get("/v1/sessions", params={"q": "renamed"})).json()["sessions"]] == [session]
+                assert (await client.post("/v1/sessions", json={"workspace_id": "not-granted"})).status_code == 400
                 url = f"/v1/sessions/{session}/messages"
                 body = {"message": "hello", "submission_id": "replay"}
                 first = await client.post(url, json=body)

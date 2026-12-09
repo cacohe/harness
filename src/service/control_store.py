@@ -13,6 +13,7 @@ from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.application.observability import Observation
 from src.core.execution.commands import _check_child_id
 from src.core.ids import ProfileId, RunId, SessionId
+from src.core.tools.approval import validate_approval_binding
 from src.core.tools.policy import PolicyEffect
 from src.service.config import WorkspaceConfig
 from src.service.permissions import (
@@ -26,7 +27,7 @@ from src.service.permissions import (
 _T = TypeVar("_T")
 _MAX_ID = (1 << 63) - 1
 _MAX_PERMISSION_RULES = 10_000
-_SESSION_COLUMNS = "session_id, profile_id, title, created_at, updated_at"
+_SESSION_COLUMNS = "session_id, profile_id, title, created_at, updated_at, workspace_id, pinned"
 _EVENT_COLUMNS = (
     "event_id, kind, session_id, run_id, status, journal_version, journal_sequence, created_at"
 )
@@ -67,6 +68,8 @@ class SessionRecord:
     title: str | None
     created_at: str
     updated_at: str
+    workspace_id: str | None = None
+    pinned: bool = False
 
     def __post_init__(self) -> None:
         SessionId(self.session_id)
@@ -79,6 +82,14 @@ class SessionRecord:
         _validate_timestamp(self.updated_at)
         if self.updated_at < self.created_at:
             raise ValueError("Invalid session timestamps")
+        if self.workspace_id is not None:
+            validate_approval_binding("workspace", self.workspace_id)
+        if type(self.pinned) is not bool:
+            raise ValueError("Invalid session pin")
+
+
+def _session_record(row: tuple[Any, ...]) -> SessionRecord:
+    return SessionRecord(*row[:6], bool(row[6]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +171,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+            elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -197,6 +208,13 @@ class SQLiteControlStore:
                 if "argument_digest" not in audit_columns:
                     db.execute("ALTER TABLE permission_audit ADD COLUMN argument_digest TEXT")
                 db.execute("PRAGMA user_version = 9")
+            if version < 10:
+                session_columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+                if "workspace_id" not in session_columns:
+                    db.execute("ALTER TABLE sessions ADD COLUMN workspace_id TEXT")
+                if "pinned" not in session_columns:
+                    db.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+                db.execute("PRAGMA user_version = 10")
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
@@ -258,9 +276,10 @@ class SQLiteControlStore:
     async def upsert_session(self, record: SessionRecord) -> SessionRecord:
         def write(db: sqlite3.Connection) -> SessionRecord:
             row = db.execute(
-                f"""INSERT INTO sessions ({_SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?)
+                f"""INSERT INTO sessions ({_SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
-                    title = excluded.title, updated_at = excluded.updated_at
+                    title = excluded.title, updated_at = excluded.updated_at,
+                    workspace_id = excluded.workspace_id, pinned = excluded.pinned
                 WHERE sessions.profile_id = excluded.profile_id
                     AND sessions.created_at = excluded.created_at
                     AND sessions.updated_at <= excluded.updated_at
@@ -271,11 +290,13 @@ class SQLiteControlStore:
                     record.title,
                     record.created_at,
                     record.updated_at,
+                    record.workspace_id,
+                    record.pinned,
                 ),
             ).fetchone()
             if row is None:
                 raise ControlStoreError
-            return SessionRecord(*row)
+            return _session_record(row)
 
         return await self._run(write)
 
@@ -301,7 +322,33 @@ class SQLiteControlStore:
             ).fetchone()
             if row is None:
                 raise ControlStoreError
-            return SessionRecord(*row)
+            return _session_record(row)
+
+        return await self._run(write)
+
+    async def update_session(
+        self, session_id: str, profile_id: str, *, title: str | None = None,
+        pinned: bool | None = None, workspace_id: str | None = None,
+    ) -> SessionRecord | None:
+        SessionId(session_id)
+        ProfileId(profile_id)
+        if title is not None and (not title.strip() or len(title.encode("utf-8")) > 256):
+            raise ValueError("Invalid session title")
+        if pinned is not None and type(pinned) is not bool:
+            raise ValueError("Invalid session pin")
+        if workspace_id is not None:
+            validate_approval_binding("workspace", workspace_id)
+
+        def write(db: sqlite3.Connection) -> SessionRecord | None:
+            row = db.execute(
+                f"""UPDATE sessions SET title=COALESCE(?, title), pinned=COALESCE(?, pinned),
+                    workspace_id=COALESCE(?, workspace_id), updated_at=MAX(updated_at, ?)
+                WHERE session_id=? AND profile_id=?
+                    AND (? IS NULL OR workspace_id IS NULL)
+                RETURNING {_SESSION_COLUMNS}""",
+                (title, pinned, workspace_id, timestamp(), session_id, profile_id, workspace_id),
+            ).fetchone()
+            return None if row is None else _session_record(row)
 
         return await self._run(write)
 
@@ -316,7 +363,7 @@ class SQLiteControlStore:
                 )""",
                 (session_id,),
             ).fetchone()
-            return None if row is None else SessionRecord(*row)
+            return None if row is None else _session_record(row)
 
         return await self._run(read)
 
@@ -327,12 +374,21 @@ class SQLiteControlStore:
         before: str | None = None,
         profile_id: str | None = None,
         archived: bool = False,
+        q: str | None = None,
+        workspace_id: str | None = None,
+        sort: str = "recent",
     ) -> tuple[SessionRecord, ...]:
         _limit(limit)
         if before is not None:
             SessionId(before)
         if profile_id is not None:
             ProfileId(profile_id)
+        if q is not None and (not q.strip() or len(q.encode("utf-8")) > 256):
+            raise ValueError("Invalid session search")
+        if workspace_id is not None:
+            validate_approval_binding("workspace", workspace_id)
+        if sort not in {"recent", "title"}:
+            raise ValueError("Invalid session sort")
 
         def read(db: sqlite3.Connection) -> tuple[SessionRecord, ...]:
             archive_filter = (
@@ -346,22 +402,36 @@ class SQLiteControlStore:
             if profile_id is not None:
                 predicates.append("profile_id = ?")
                 values.append(profile_id)
+            if q is not None:
+                predicates.append("instr(lower(COALESCE(title, '')), lower(?)) > 0")
+                values.append(q)
+            if workspace_id is not None:
+                predicates.append("workspace_id = ?")
+                values.append(workspace_id)
             if before is not None:
-                profile = "" if profile_id is None else " AND profile_id = ?"
-                predicates.append(
-                    "(updated_at, session_id) < (SELECT updated_at, session_id FROM sessions"
-                    f" WHERE session_id = ?{profile} AND {archive_filter})"
-                )
-                values.append(before)
-                if profile_id is not None:
-                    values.append(profile_id)
+                cursor = db.execute(
+                    "SELECT pinned, title, updated_at FROM sessions WHERE session_id=?"
+                    + (" AND profile_id=?" if profile_id is not None else ""),
+                    (before, profile_id) if profile_id is not None else (before,),
+                ).fetchone()
+                if cursor is None:
+                    raise ValueError("Invalid session cursor")
+                pinned, title, updated_at = cursor
+                if sort == "recent":
+                    predicates.append("(pinned < ? OR (pinned = ? AND (updated_at, session_id) < (?, ?)))")
+                    values.extend((pinned, pinned, updated_at, before))
+                else:
+                    predicates.append("(pinned < ? OR (pinned = ? AND (lower(COALESCE(title, '')), session_id) > (?, ?)))")
+                    values.extend((pinned, pinned, (title or "").lower(), before))
             where = "WHERE " + " AND ".join(predicates) if predicates else ""
+            ordering = ("pinned DESC, updated_at DESC, session_id DESC" if sort == "recent"
+                        else "pinned DESC, lower(COALESCE(title, '')) ASC, session_id ASC")
             rows = db.execute(
                 f"""SELECT {_SESSION_COLUMNS} FROM sessions {where}
-                ORDER BY updated_at DESC, session_id DESC LIMIT ?""",
+                ORDER BY {ordering} LIMIT ?""",
                 (*values, limit),
             )
-            return tuple(SessionRecord(*row) for row in rows)
+            return tuple(_session_record(row) for row in rows)
 
         return await self._run(read)
 
