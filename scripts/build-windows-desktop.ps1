@@ -39,7 +39,9 @@ New-Item -ItemType Directory -Force $backendRoot | Out-Null
 & $python -m PyInstaller --noconfirm --clean --onedir --windowed --name HarnessBackend --contents-directory . `
     --distpath $backendRoot --workpath (Join-Path $repository 'desktop/release/pyinstaller-work') `
     --specpath (Join-Path $repository 'desktop/release') `
-    --paths $repository --collect-all litellm --collect-submodules keyring.backends --collect-submodules uvicorn `
+    --paths $repository --collect-all litellm --collect-submodules tiktoken_ext `
+    --collect-submodules keyring.backends --collect-submodules uvicorn `
+    --exclude-module litellm.proxy --exclude-module litellm.tests --exclude-module pytest `
     --copy-metadata keyring --copy-metadata litellm `
     --add-data "$uiAssets;src/desktop/ui_dist" `
     src/desktop/packaged_main.py

@@ -202,14 +202,15 @@ def test_failed_save_cannot_retire_other_profiles_current_credential(tmp_path, m
     monkeypatch.setattr(model_settings, "_vault", Vault)
     shared = tmp_path / "shared"
     shared.mkdir()
+    shared_toml = str(shared).replace("\\", "\\\\")
     source_a = tmp_path / "a.toml"
     source_b = tmp_path / "b.toml"
     source_a.write_text(
-        f'schema_version = 1\nprofile_id = "alice"\ndata_root = "{shared}"\n'
+        f'schema_version = 1\nprofile_id = "alice"\ndata_root = "{shared_toml}"\n'
         '[model]\nname = "openai/a"\n'
     )
     source_b.write_text(
-        f'schema_version = 1\nprofile_id = "bob"\ndata_root = "{shared}"\n'
+        f'schema_version = 1\nprofile_id = "bob"\ndata_root = "{shared_toml}"\n'
         '[model]\nname = "openai/b"\n'
     )
     database = shared / "control.db"
@@ -261,6 +262,48 @@ def test_remove_preserves_legacy_migration_credential(tmp_path, monkeypatch):
     settings.save(Endpoint.parse("openai/old", ""), "", True, settings.view()["revision"])
     assert load_service_config(source).credential_ref is None
     assert passwords[("agent-harness.model.legacy", "api-key")] == "legacy-secret"
+
+
+def test_current_deepseek_config_and_credential_survive_service_reopen(tmp_path, monkeypatch):
+    from src.desktop.settings import SettingsRepairNeeded, load_settings
+    from src.service import model_settings
+    from src.service.config import load_service_config
+    from src.service.configuration import create_default_configuration
+    from src.service.model_settings import CanonicalModelSettings, Endpoint
+
+    passwords: dict[tuple[str, str], str] = {}
+
+    class Vault:
+        def set_password(self, service, account, value):
+            passwords[service, account] = value
+
+        def get_password(self, service, account):
+            return passwords.get((service, account))
+
+        def delete_password(self, service, account):
+            passwords.pop((service, account), None)
+
+    monkeypatch.setattr(model_settings, "_vault", Vault)
+    source = tmp_path / "config.toml"
+    snapshot = create_default_configuration(source)
+    settings = CanonicalModelSettings(source)
+    endpoint = Endpoint.parse("deepseek/deepseek-chat", "https://api.deepseek.com")
+
+    settings.save(endpoint, "deepseek-secret", False, snapshot.revision)
+
+    reopened = CanonicalModelSettings(source)
+    resolved, origin = reopened.active_preferences()
+    current = reopened.view()
+    assert origin == "Configuration file"
+    assert resolved.endpoint == endpoint
+    assert resolved.key == "deepseek-secret"
+    assert resolved.source == "System credential store"
+    assert current["credential"] == "System credential store"
+    assert "deepseek-secret" not in source.read_text(encoding="utf-8")
+
+    passwords.clear()
+    with pytest.raises(SettingsRepairNeeded, match="enter a replacement, or remove it"):
+        load_settings(load_service_config(source))
 
 
 def _pending_credentials(database):

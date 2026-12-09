@@ -13,10 +13,11 @@ type ConversationProps = {
   setMessage: (message: string) => void;
   clearMessage: (revision: number) => void;
   onAccepted: () => void;
+  onOpenModelSettings?: () => void;
   settings?: ReactNode;
 };
 
-export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted, settings }: ConversationProps) {
+export function ConversationPane({ timeline, currentRun, message, draftRevision, setMessage, clearMessage, onAccepted, onOpenModelSettings, settings }: ConversationProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
   const latestSequence = timeline.interactions.at(-1)?.sequence_through;
@@ -62,7 +63,7 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
           {timeline.interactions.map((interaction) => (
             <Interaction key={`${interaction.sequence_from}-${interaction.sequence_through}`} interaction={interaction} />
           ))}
-          <RunFeedback currentRun={currentRun} />
+          <RunFeedback currentRun={currentRun} onOpenModelSettings={onOpenModelSettings} />
         </div>
       </div>
       {settings && <div className="conversation__settings">{settings}</div>}

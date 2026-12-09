@@ -58,6 +58,19 @@ class ModelConnectionError(ModelTransportError):
     code = RunErrorCode.MODEL_CONNECTION_FAILED
 
 
+def _access_error_code(error: BaseException) -> RunErrorCode | None:
+    cause: BaseException | None = error
+    seen: set[int] = set()
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, (litellm.Timeout, TimeoutError)):
+            return RunErrorCode.MODEL_TIMED_OUT
+        if isinstance(cause, (httpx.TransportError, ConnectionError)):
+            return RunErrorCode.MODEL_CONNECTION_FAILED
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return None
+
+
 @dataclass(slots=True)
 class _CallParts:
     call_id: str | None = None
@@ -185,26 +198,32 @@ class LiteLLMModelGateway:
                 raise ModelCredentialMissingError("Enter a provider credential") from None
             if isinstance(error, litellm.AuthenticationError):
                 raise ModelAuthenticationError("The provider rejected the credential") from None
-            if "OpenAIException - Connection error." in str(error):
+            access_code = _access_error_code(error)
+            if access_code is RunErrorCode.MODEL_TIMED_OUT:
+                raise ModelTimeoutError("Model request timed out") from None
+            if access_code is RunErrorCode.MODEL_CONNECTION_FAILED or (
+                "OpenAIException - Connection error." in str(error)
+            ):
                 raise ModelConnectionError("Could not reach the model provider") from None
             raise ModelTransportError("Model request failed") from None
         except litellm.NotFoundError:
             raise ModelNotFoundError("Model or endpoint was not found") from None
         except (litellm.Timeout, TimeoutError):
             raise ModelTimeoutError("Model request timed out") from None
-        except (litellm.APIConnectionError, ConnectionError):
+        except litellm.APIConnectionError as error:
+            # LiteLLM also uses APIConnectionError for local tokenizer failures.
+            # A frozen package missing tiktoken plugins is not a network outage.
+            if "Unknown encoding " in str(error) and "Plugins found:" in str(error):
+                raise ModelTransportError("Model request failed") from None
+            raise ModelConnectionError("Could not reach the model provider") from None
+        except ConnectionError:
             raise ModelConnectionError("Could not reach the model provider") from None
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ModelProtocolError("Model response was invalid") from None
         except Exception as error:
             # LiteLLM wraps some SDK connection failures in InternalServerError.
-            cause: BaseException | None = error
-            seen: set[int] = set()
-            while cause is not None and id(cause) not in seen:
-                if isinstance(cause, (httpx.TransportError, ConnectionError, TimeoutError)):
-                    raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
-                seen.add(id(cause))
-                cause = cause.__cause__ or cause.__context__
+            if _access_error_code(error) is not None:
+                raise ModelAccessError(RunErrorCode.MODEL_UNREACHABLE) from None
             raise ModelTransportError("Model request failed") from None
 
     def _parse(self, response: object) -> ModelResponse:

@@ -3,6 +3,20 @@ from __future__ import annotations
 import pytest
 
 
+def test_default_configuration_does_not_require_an_unset_openai_environment_key(
+    tmp_path, monkeypatch
+):
+    from src.service.configuration import create_default_configuration
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    source = tmp_path / "config.toml"
+
+    snapshot = create_default_configuration(source)
+
+    assert snapshot.config.credential_ref is None
+    assert "credential" not in source.read_text(encoding="utf-8")
+
+
 def test_structured_config_uses_one_data_root_and_explicit_credential_reference(tmp_path):
     from src.service.config import load_service_config
 

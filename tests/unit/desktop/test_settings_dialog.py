@@ -1,5 +1,5 @@
 import pytest
-from src.desktop.settings import DesktopSettings
+from src.desktop.settings import DesktopSettings, missing_key_notice
 from src.desktop.settings_dialog import _form_settings, _select_workspace
 from src.service.config import WorkspaceConfig
 
@@ -47,6 +47,15 @@ def test_saved_credential_is_scoped_to_provider_and_endpoint():
     assert build("anthropic/other").api_key is None
     assert build("openai/original", "https://example.org/v1").api_key is None
     assert build("openai/other", "https://example.org/v1", "replacement").api_key == "replacement"
+
+
+def test_deepseek_without_a_key_requests_its_environment_variable(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    settings = DesktopSettings("deepseek/deepseek-chat", None, None, ())
+
+    assert missing_key_notice(settings) == (
+        "Enter a provider API key, set DEEPSEEK_API_KEY, or choose another model."
+    )
 
 
 @pytest.mark.parametrize(

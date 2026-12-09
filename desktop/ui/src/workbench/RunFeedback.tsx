@@ -27,8 +27,9 @@ const recovery = new Map<string, string>([
   ["journal_conflict", "The run changed while it was being saved. Refresh the session before sending another message."],
 ]);
 
-export function RunFeedback({ currentRun }: {
+export function RunFeedback({ currentRun, onOpenModelSettings }: {
   currentRun: Pick<CurrentRunController, "run" | "busy" | "decide">;
+  onOpenModelSettings?: () => void;
 }) {
   const { run } = currentRun;
   if (!run) return null;
@@ -44,7 +45,7 @@ export function RunFeedback({ currentRun }: {
         <h3>{statusLabel[run.status]}</h3>
         {failed ? <p>{recovery.get(failureCode) ?? "Harness could not finish this task. Review the conversation and send your request again."}</p> : null}
       </div>
-      {failed && modelFailure && <button type="button" onClick={() => window.harnessDesktop?.openSettings()}>Open model settings</button>}
+      {failed && modelFailure && <button type="button" onClick={onOpenModelSettings}>Open model settings</button>}
       {pending ? (
         <>
           <p><strong>{pending.name}</strong> in {pending.workspace_id}</p>

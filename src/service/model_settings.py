@@ -28,6 +28,7 @@ from src.service.instance_lock import SingleInstanceLock
 _DEFAULTS = {
     "openai": ("OPENAI_API_KEY", "https://api.openai.com/v1"),
     "anthropic": ("ANTHROPIC_API_KEY", "https://api.anthropic.com/v1/messages"),
+    "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com"),
 }
 
 
@@ -49,12 +50,14 @@ class Endpoint:
         if not isinstance(model, str) or not isinstance(api_base, str):
             raise SettingsError("Invalid model or base URL.")
         model = model.strip()
-        if not re.fullmatch(r"(openai|anthropic)/[A-Za-z0-9][A-Za-z0-9._:/-]{0,230}", model):
-            raise SettingsError("Enter an openai/ or anthropic/ model name.")
+        if not re.fullmatch(
+            r"(openai|anthropic|deepseek)/[A-Za-z0-9][A-Za-z0-9._:/-]{0,230}", model
+        ):
+            raise SettingsError("Enter an openai/, anthropic/, or deepseek/ model name.")
         base = api_base.strip()
         if base:
-            if not model.startswith("openai/"):
-                raise SettingsError("Custom endpoints require an openai/ compatible model.")
+            if not model.startswith(("openai/", "deepseek/")):
+                raise SettingsError("Custom endpoints require an OpenAI-compatible model.")
             url = urlsplit(base)
             if (
                 not url.hostname

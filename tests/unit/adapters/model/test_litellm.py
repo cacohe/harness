@@ -475,3 +475,19 @@ def test_model_connection_failures_are_classified_without_provider_detail(error,
         asyncio.run(gateway.complete(ModelRequest((ModelMessage(ModelRole.USER, "x"),))))
     assert failure.value.code.value == code
     assert "secret" not in str(failure.value)
+
+
+def test_missing_packaged_tokenizer_is_not_reported_as_a_network_failure():
+    async def completion(**_kwargs):
+        raise litellm.APIConnectionError(
+            message="Unknown encoding cl100k_base. Plugins found: []",
+            model="model",
+            llm_provider="provider",
+        )
+
+    gateway = LiteLLMModelGateway("p/m", max_output_tokens=8, completion=completion)
+    with pytest.raises(ModelProviderError) as failure:
+        asyncio.run(gateway.complete(ModelRequest((ModelMessage(ModelRole.USER, "x"),))))
+
+    assert failure.value.code.value == "model_failed"
+    assert "cl100k_base" not in str(failure.value)

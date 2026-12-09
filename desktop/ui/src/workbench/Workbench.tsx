@@ -63,6 +63,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModel
 }) {
   const timeline = useTimeline(client, selectedSessionId);
   const currentRun = useCurrentRun(client, selectedSessionId, sessions.currentRun, timeline.refresh);
+  const [modelSettingsOpenRequest, setModelSettingsOpenRequest] = useState(0);
   const [sessionsCollapsed, setSessionsCollapsed] = useState(
     () => window.harnessDesktop?.getPanelCollapsed("sessions") ?? (localStorage.getItem(SESSIONS_KEY) === "true"),
   );
@@ -91,7 +92,8 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onModel
       </button>
       {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
       <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
-        settings={<ModelSettings client={client} onSaved={onModelSettingsSaved} />}
+        onOpenModelSettings={() => setModelSettingsOpenRequest((request) => request + 1)}
+        settings={<ModelSettings client={client} onSaved={onModelSettingsSaved} openRequest={modelSettingsOpenRequest} />}
         onAccepted={() => {
           if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
             void sessions.refreshSessionTitle(selectedSessionId);
