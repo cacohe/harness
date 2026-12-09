@@ -7,4 +7,12 @@ contextBridge.exposeInMainWorld("harnessDesktop", {
   setPanelCollapsed: (panel, value) => ipcRenderer.send("harness:write-panel", panel, value),
   getAppearance: () => ipcRenderer.sendSync("harness:read-appearance"),
   setAppearance: (mode, accent) => ipcRenderer.send("harness:write-appearance", mode, accent),
+  getNotificationsEnabled: () => ipcRenderer.sendSync("harness:read-notifications"),
+  setNotificationsEnabled: (enabled) => ipcRenderer.send("harness:write-notifications", enabled),
+  notifyRun: (sessionId, runId, status) => ipcRenderer.send("harness:notify-run", sessionId, runId, status),
+  onOpenSession: (callback) => {
+    const listener = (_event, sessionId) => callback(sessionId);
+    ipcRenderer.on("harness:open-session", listener);
+    return () => ipcRenderer.removeListener("harness:open-session", listener);
+  },
 });

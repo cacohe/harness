@@ -27,6 +27,87 @@ def test_generated_title_handles_four_byte_text_and_control_characters(tmp_path)
     asyncio.run(scenario())
 
 
+def test_session_project_and_pin_migrate_and_persist(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        path = tmp_path / "control.db"
+        stamp = "2026-11-28T00:00:00Z"
+        store = SQLiteControlStore(path)
+        await store.open()
+        await store.upsert_session(SessionRecord("old", "default", "Old", stamp, stamp))
+        await store.close()
+
+        reopened = SQLiteControlStore(path)
+        await reopened.open()
+        old = await reopened.get_session("old")
+        assert old is not None and old.workspace_id is None and old.pinned is False
+        changed = await reopened.update_session(
+            "old", "default", title="Renamed", pinned=True, workspace_id="project"
+        )
+        assert changed.title == "Renamed"
+        assert changed.workspace_id == "project" and changed.pinned is True
+        await reopened.close()
+
+        again = SQLiteControlStore(path)
+        await again.open()
+        assert await again.get_session("old") == changed
+        await again.close()
+
+    asyncio.run(scenario())
+
+
+def test_session_search_sort_and_cursor_cover_unloaded_rows(tmp_path):
+    from src.service.control_store import SessionRecord, SQLiteControlStore
+
+    async def scenario():
+        store = SQLiteControlStore(tmp_path / "control.db")
+        await store.open()
+        try:
+            for index in range(6):
+                stamp = f"2026-11-28T00:00:0{index}Z"
+                await store.upsert_session(
+                    SessionRecord(
+                        f"session-{index}",
+                        "default",
+                        f"Fix search {index}",
+                        stamp,
+                        stamp,
+                        "alpha" if index % 2 else "beta",
+                        index == 1,
+                    )
+                )
+            first = await store.list_sessions(
+                limit=2, profile_id="default", q="SEARCH", workspace_id="alpha"
+            )
+            assert [item.session_id for item in first] == ["session-1", "session-5"]
+            second = await store.list_sessions(
+                limit=2,
+                profile_id="default",
+                q="SEARCH",
+                workspace_id="alpha",
+                before=first[-1].session_id,
+            )
+            assert [item.session_id for item in second] == ["session-3"]
+            alpha = await store.list_sessions(
+                limit=3, profile_id="default", workspace_id="alpha", sort="title"
+            )
+            assert [item.session_id for item in alpha] == ["session-1", "session-3", "session-5"]
+            by_project = await store.list_sessions(
+                limit=3, profile_id="default", q="project name", matching_workspace_ids=("alpha",)
+            )
+            assert [item.session_id for item in by_project] == [
+                "session-1",
+                "session-5",
+                "session-3",
+            ]
+            assert await store.list_sessions(limit=2, profile_id="other", q="search") == ()
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+
+
 def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path):
     from src.service.control_store import SessionRecord, SQLiteControlStore
 
@@ -131,7 +212,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (9,)
+            assert db.execute("PRAGMA user_version").fetchone() == (10,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -175,7 +256,7 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
         assert await store.list_rules("default", limit=10) == ()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (9,)
+            assert db.execute("PRAGMA user_version").fetchone() == (10,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
             assert (
@@ -206,7 +287,7 @@ def test_control_store_migrates_v6_without_losing_run_bindings(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (9,)
+            assert db.execute("PRAGMA user_version").fetchone() == (10,)
             assert db.execute(
                 "SELECT model, credential_ref FROM run_model_bindings WHERE run_id='active-run'"
             ).fetchone() == ("openai/old", "env:OLD_KEY")
@@ -236,7 +317,7 @@ def test_control_store_keeps_v7_pending_credentials_unowned(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (9,)
+            assert db.execute("PRAGMA user_version").fetchone() == (10,)
             assert db.execute(
                 "SELECT credential_ref, owner_config_path, owner_profile_id "
                 "FROM pending_keyring_deletions"
@@ -290,6 +371,6 @@ def test_control_store_migrates_v8_audit_without_losing_history(tmp_path):
         }
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (9,)
+            assert db.execute("PRAGMA user_version").fetchone() == (10,)
 
     asyncio.run(scenario())

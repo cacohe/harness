@@ -9,6 +9,8 @@ function session(id: string, updatedAt: string, archived = false): SessionView {
     created_at: "2026-12-01T00:00:00Z",
     updated_at: updatedAt,
     archived,
+    workspace_id: null,
+    pinned: false,
   };
 }
 

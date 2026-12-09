@@ -6,5 +6,9 @@ interface Window {
     setPanelCollapsed(panel: "sessions" | "context", collapsed: boolean): void;
     getAppearance(): { mode: "system" | "light" | "dark"; accent: "blue" | "violet" | "green" | "orange" };
     setAppearance(mode: "system" | "light" | "dark", accent: "blue" | "violet" | "green" | "orange"): void;
+    getNotificationsEnabled(): boolean;
+    setNotificationsEnabled(enabled: boolean): void;
+    notifyRun(sessionId: string, runId: string, status: "approval" | "completed" | "failed"): void;
+    onOpenSession(callback: (sessionId: string) => void): () => void;
   };
 }

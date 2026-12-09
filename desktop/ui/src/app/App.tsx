@@ -9,7 +9,7 @@ import {
 } from "../auth/desktopSession";
 import { useSessions } from "../sessions/useSessions";
 import { Workbench } from "../workbench/Workbench";
-import { DesktopContext } from "./DesktopContext";
+import { DesktopContext, type WorkspaceView } from "./DesktopContext";
 import { Appearance } from "./Appearance";
 import { ModelSettings } from "./ModelSettings";
 import "./app.css";
@@ -104,26 +104,32 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
   const controller = useSessions(client);
   const [contextVersion, setContextVersion] = useState(0);
   const [modelSettingsOpenRequest, setModelSettingsOpenRequest] = useState(0);
+  const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
+  const [model, setModel] = useState("");
   const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
-  const selected = controller.sessions.find((item) => item.session_id === controller.selectedSessionId);
+  const selected = controller.selectedSession;
+  const selectSession = controller.selectSession;
+  useEffect(() => window.harnessDesktop?.onOpenSession?.((id) => selectSession(id)), [selectSession]);
 
   return (
     <main className="shell shell--desktop">
       <header className="shell__bar">
         <div className="shell__brand"><h1>Harness</h1></div>
-        <DesktopContext client={client} refreshVersion={contextVersion} />
+        <DesktopContext client={client} refreshVersion={contextVersion} onWorkspaces={setWorkspaces} onModel={setModel} selectedWorkspaceId={selected?.workspace_id} />
         <div className="shell__actions">
           <button type="button" aria-label="Project folders and advanced settings" title="Closes the workbench and restarts the local service" onClick={() => window.harnessDesktop?.openSettings()}>Projects</button>
           <ModelSettings client={client} onSaved={refreshContext} openRequest={modelSettingsOpenRequest} />
           <Appearance />
         </div>
       </header>
-      {controller.selectedSessionId && !controller.loading && !controller.error ? (
+      {!controller.loading && !controller.error ? (
         <Workbench
           onOpenModelSettings={() => setModelSettingsOpenRequest((request) => request + 1)}
           client={client}
           sessions={controller}
           selectedSessionId={controller.selectedSessionId}
+          workspaces={workspaces}
+          model={model}
         />
       ) : <section className="instrument" aria-label="Local agent status">
         <span className="instrument__rail" aria-hidden="true" />

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from src.application.runtime import RuntimeBusyError
 from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.execution.errors import RunErrorCode
 from src.core.persistence.journal import JournalError
@@ -111,6 +112,190 @@ def test_disconnected_submit_waiter_does_not_cancel_accepted_run(tmp_path):
     asyncio.run(scenario())
 
 
+def test_project_runs_isolate_tool_catalog_and_shared_checkout(tmp_path):
+    async def scenario():
+        first = tmp_path / "first"
+        second = tmp_path / "second"
+        first.mkdir()
+        second.mkdir()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        catalogs = {}
+
+        class Model:
+            async def complete(self, request):
+                prompt = next(
+                    message.content
+                    for message in reversed(request.messages)
+                    if message.role.value == "user"
+                )
+                catalogs[prompt] = {tool.workspace_id for tool in request.tools}
+                if prompt == "slow":
+                    entered.set()
+                    await release.wait()
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(
+                WorkspaceConfig("first", first.resolve()),
+                WorkspaceConfig("second", second.resolve()),
+            ),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            slow = await service.create_session(workspace_id="first")
+            conflict = await service.create_session(workspace_id="first")
+            other = await service.create_session(workspace_id="second")
+            await service.start_submission(slow.session_id, "slow", "sub-one")
+            await asyncio.wait_for(entered.wait(), 5)
+            with pytest.raises(RuntimeBusyError):
+                await service.start_submission(conflict.session_id, "conflict", "sub-two")
+            await service.submit(other.session_id, "other", "sub-three")
+            assert "first" in catalogs["slow"] and "second" not in catalogs["slow"]
+            assert "second" in catalogs["other"] and "first" not in catalogs["other"]
+        finally:
+            release.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_project_changes_routes_require_bound_authorized_git_project(tmp_path):
+    import subprocess
+
+    from src.service.api import create_app
+
+    async def scenario():
+        project = tmp_path / "Project Name"
+        project.mkdir()
+        subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
+        (project / "draft.txt").write_text("private draft")
+
+        class Model:
+            async def complete(self, request):
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(WorkspaceConfig("project", project.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=8765),
+            max_request_bytes=4096,
+            max_list_items=128,
+        )
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                bound = await service.create_session(workspace_id="project")
+                legacy = await service.create_session()
+                path = f"/v1/sessions/{bound.session_id}/project-changes"
+                assert (await client.get(path)).status_code == 401
+                client.headers["Authorization"] = f"Bearer {token}"
+                response = await client.get(path)
+                assert response.status_code == 200
+                assert response.json()["files"][0]["path"] == "draft.txt"
+                single = await client.get(f"/v1/sessions/{bound.session_id}")
+                assert single.status_code == 200
+                assert single.json()["workspace_id"] == "project"
+                named = await client.get("/v1/sessions", params={"q": "name"})
+                assert [item["session_id"] for item in named.json()["sessions"]] == [
+                    bound.session_id
+                ]
+                assert (await client.get(path + "/diff", params={"path": "draft.txt"})).json()[
+                    "diff"
+                ] == ""
+                assert (
+                    await client.get(path + "/diff", params={"path": "../secret"})
+                ).status_code == 400
+                assert (
+                    await client.get(f"/v1/sessions/{legacy.session_id}/project-changes")
+                ).status_code == 400
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_project_checkout_reservation_survives_pending_approval_and_restart(tmp_path):
+    async def scenario():
+        workspace = tmp_path / "project"
+        workspace.mkdir()
+
+        class Model:
+            async def complete(self, request):
+                if any(message.content == "first" for message in request.messages):
+                    return ModelResponse(
+                        tool_calls=(
+                            ModelToolCall(
+                                "approval-call",
+                                "apply_patch",
+                                json.dumps(
+                                    {
+                                        "path": "pending.txt",
+                                        "sha256_before": "missing",
+                                        "patch": "--- /dev/null\n+++ b/pending.txt\n@@ -0,0 +1,1 @@\n+pending\n",
+                                    }
+                                ),
+                            ),
+                        )
+                    )
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(WorkspaceConfig("project", workspace.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        first = await service.create_session(workspace_id="project")
+        second = await service.create_session(workspace_id="project")
+        state = await service.start_submission(first.session_id, "first", "first-submission")
+        async with asyncio.timeout(5):
+            while (
+                head := await service.current_run(first.session_id)
+            ).status.value != "waiting_approval":
+                await asyncio.sleep(0.01)
+        assert head is not None
+        with pytest.raises(RuntimeBusyError):
+            await service.start_submission(second.session_id, "second", "second-submission")
+        await service.close()
+
+        reopened = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            with pytest.raises(RuntimeBusyError):
+                await reopened.start_submission(second.session_id, "second", "second-submission")
+            await reopened.cancel(first.session_id, state.run_id.value)
+            finished = await reopened.submit(second.session_id, "second", "second-submission")
+            assert finished.status.terminal
+        finally:
+            await reopened.close()
+
+    asyncio.run(scenario())
+
+
 def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
     from src.service.api import create_app
 
@@ -157,6 +342,21 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 response = await client.post("/v1/sessions", json={"title": "work"})
                 assert response.status_code == 201
                 session = response.json()["session_id"]
+                assert response.json()["workspace_id"] is None
+                renamed = await client.patch(
+                    f"/v1/sessions/{session}", json={"title": "Renamed", "pinned": True}
+                )
+                assert renamed.status_code == 200
+                assert renamed.json()["title"] == "Renamed" and renamed.json()["pinned"] is True
+                assert [
+                    item["session_id"]
+                    for item in (await client.get("/v1/sessions", params={"q": "renamed"})).json()[
+                        "sessions"
+                    ]
+                ] == [session]
+                assert (
+                    await client.post("/v1/sessions", json={"workspace_id": "not-granted"})
+                ).status_code == 400
                 url = f"/v1/sessions/{session}/messages"
                 body = {"message": "hello", "submission_id": "replay"}
                 first = await client.post(url, json=body)

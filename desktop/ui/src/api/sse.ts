@@ -83,8 +83,38 @@ export async function followRun(
   identity: RunIdentity,
   cursor: string | null,
   signal: AbortSignal,
+  onProjection?: (run: RunView) => void,
 ): Promise<RunView> {
   let nextCursor = cursor;
+  let latestVersion = -1;
+  let latestSequence = -1;
+  let deliveredVersion = -1;
+  let deliveredSequence = -1;
+  let refreshTask: Promise<void> | null = null;
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  const runPath = `/v1/runs/${encodeURIComponent(identity.runId)}?${new URLSearchParams({ session_id: identity.sessionId, submission_id: identity.submissionId })}`;
+  async function refreshProjection() {
+    if (refreshTask || signal.aborted || !onProjection) return;
+    const version = latestVersion;
+    const sequence = latestSequence;
+    refreshTask = (async () => {
+      const projection = await client.requestDecoded("GET", runPath, decodeRunView, { signal });
+      if (projection && projection.run_id === identity.runId && !signal.aborted
+        && (projection.journal_version > deliveredVersion || projection.journal_version === deliveredVersion && projection.journal_sequence > deliveredSequence)) {
+        deliveredVersion = projection.journal_version;
+        deliveredSequence = projection.journal_sequence;
+        onProjection(projection);
+      }
+    })().catch(() => { /* The final reconciliation below remains authoritative. */ }).finally(() => {
+      refreshTask = null;
+      if (latestVersion > version || latestVersion === version && latestSequence > sequence) scheduleRefresh();
+    });
+    await refreshTask;
+  }
+  function scheduleRefresh() {
+    if (refreshTimer || !onProjection) return;
+    refreshTimer = setTimeout(() => { refreshTimer = null; void refreshProjection(); }, 80);
+  }
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const query = new URLSearchParams({
       session_id: identity.sessionId,
@@ -98,7 +128,16 @@ export async function followRun(
       { headers, signal },
     );
     if (!response.ok || !response.body) throw new Error("Run event stream failed.");
-    nextCursor = await parseSseStream(response.body, () => undefined);
+    nextCursor = await parseSseStream(response.body, (event) => {
+      if (event.run_id !== identity.runId || event.session_id !== identity.sessionId) return;
+      if (event.journal_version < latestVersion || event.journal_version === latestVersion && event.journal_sequence <= latestSequence) return;
+      latestVersion = event.journal_version;
+      latestSequence = event.journal_sequence;
+      scheduleRefresh();
+    });
+    if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+    await refreshProjection();
+    if (refreshTask) await refreshTask;
     const run = await client.requestDecoded(
       "GET",
       `/v1/runs/${encodeURIComponent(identity.runId)}?${query}`,
@@ -115,5 +154,6 @@ export async function followRun(
     { signal },
   );
   if (!run) throw new Error("Run projection disappeared.");
-  return run;
+  if (run.terminal || run.status === "waiting_approval") return run;
+  throw new Error("Live updates paused.");
 }

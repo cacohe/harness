@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
 import { followRun } from "../api/sse";
-import type { RunView } from "../api/types";
+import { decodeRunView, type RunView } from "../api/types";
 import { RunController } from "./runController";
 
 export type CurrentRunController = {
@@ -12,6 +12,7 @@ export type CurrentRunController = {
   submit: (message: string) => Promise<boolean>;
   cancel: () => Promise<void>;
   decide: (approved: boolean) => Promise<void>;
+  retryFollow: () => Promise<void>;
 };
 
 export function useCurrentRun(
@@ -25,8 +26,21 @@ export function useCurrentRun(
   const [notice, setNotice] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const followerRef = useRef<AbortController | null>(null);
+  const notifiedRef = useRef("");
+  const lastTimelineRef = useRef({ runId: "", sequence: -1 });
   const authoritativeRun = initialRun?.session_id === sessionId ? initialRun : null;
   const run = override === undefined ? authoritativeRun : override;
+
+  function notify(projection: RunView) {
+    const status = projection.status === "waiting_approval" ? "approval"
+      : projection.status === "completed" ? "completed"
+      : projection.status === "failed" ? "failed" : null;
+    const key = `${projection.run_id}:${status}`;
+    if (status && notifiedRef.current !== key) {
+      notifiedRef.current = key;
+      window.harnessDesktop?.notifyRun?.(sessionId, projection.run_id, status);
+    }
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -50,13 +64,29 @@ export function useCurrentRun(
       { sessionId, runId: current.run_id, submissionId: current.submission_id },
       null,
       controller.signal,
+      (projection) => {
+        if (!mountedRef.current || controller.signal.aborted) return;
+        notify(projection);
+        if (!projection.terminal && projection.status !== "waiting_approval"
+          && (lastTimelineRef.current.runId !== projection.run_id || projection.journal_sequence > lastTimelineRef.current.sequence)) {
+          lastTimelineRef.current = { runId: projection.run_id, sequence: projection.journal_sequence };
+          void refreshTimeline();
+        }
+        setOverride((previous) => {
+          if (!previous || previous.run_id !== projection.run_id) return projection;
+          if (projection.journal_version < previous.journal_version
+            || projection.journal_version === previous.journal_version && projection.journal_sequence <= previous.journal_sequence) return previous;
+          return projection;
+        });
+      },
     ).then(async (settled) => {
       if (!mountedRef.current || controller.signal.aborted) return;
       setOverride(settled);
+      notify(settled);
       await refreshTimeline();
     }).catch(() => {
       if (!controller.signal.aborted && mountedRef.current) {
-        setNotice("Live updates paused. Reopen this session to reconnect.");
+        setNotice("Live updates paused. Retry to reconnect.");
       }
     }).finally(() => {
       if (followerRef.current === controller) followerRef.current = null;
@@ -74,6 +104,7 @@ export function useCurrentRun(
     if (!mountedRef.current) return;
     followerRef.current?.abort();
     setOverride(result);
+    if (result) notify(result);
     await refreshTimeline();
     if (!mountedRef.current) return;
     if (result) void follow(result);
@@ -135,5 +166,21 @@ export function useCurrentRun(
     }
   }
 
-  return { run, busy, notice, submit, cancel, decide };
+  async function retryFollow() {
+    setNotice(null);
+    try {
+      const latest = await client.requestDecoded(
+        "GET", `/v1/sessions/${encodeURIComponent(sessionId)}/run`,
+        decodeRunView,
+      );
+      if (!mountedRef.current) return;
+      setOverride(latest);
+      await refreshTimeline();
+      if (latest) follow(latest);
+    } catch {
+      if (mountedRef.current) setNotice("Live updates paused. Retry to reconnect.");
+    }
+  }
+
+  return { run, busy, notice, submit, cancel, decide, retryFollow };
 }

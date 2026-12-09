@@ -151,3 +151,69 @@
   .panel-toggle,
   .workbench__sessions li button { transition: background 140ms ease, color 140ms ease; }
 }
+/* Project navigation */
+.workbench { --session-width: 286px; }
+.workbench__sessions { padding: 14px 10px 24px; }
+.workbench__sessions .pane-heading { margin: 3px 8px 14px; }
+.sidebar-shortcut { color: var(--muted); font-size: 10px; }
+.sidebar-create { display: grid; gap: 7px; margin: 0 5px 16px; }
+.sidebar-create label, .sidebar-search-label { color: var(--muted); font-size: 10px; font-weight: 650; }
+.sidebar-create select, .sidebar-search, .sidebar-controls select { min-width: 0; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: var(--surface); font: inherit; font-size: 12px; }
+.sidebar-create .quiet-button { margin-top: 3px; }
+.sidebar-search-label { display: block; margin: 0 8px 5px; }
+.sidebar-search { margin: 0 5px 10px; width: calc(100% - 10px); }
+.sidebar-controls { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin: 0 5px 18px; }
+.sidebar-controls > div { display: flex; gap: 2px; }
+.sidebar-controls button { padding: 5px 7px; border: 0; background: transparent; color: var(--muted); font-size: 11px; }
+.sidebar-controls button[aria-pressed="true"] { color: var(--text); background: var(--soft); }
+.sidebar-controls label { color: var(--muted); font-size: 10px; }
+.sidebar-controls select { width: auto; padding: 4px; }
+.sidebar-group { margin: 12px 0 16px; }
+.sidebar-group h3 { display: flex; justify-content: space-between; overflow: hidden; margin: 0 9px 7px; color: var(--muted); font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-group h3 span { font-weight: 400; }
+.workbench__sessions .sidebar-session { position: relative; display: flex; align-items: center; min-width: 0; }
+.workbench__sessions .sidebar-session__main { min-width: 0; padding-right: 32px; }
+.sidebar-session__title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-session__status--running { color: var(--accent); }
+.sidebar-session__status--failed, .sidebar-session__status--waiting_approval { color: #bd6d33; }
+.sidebar-session__menu { position: absolute; right: 5px; top: 4px; z-index: 2; }
+.sidebar-session__menu summary { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; color: var(--muted); list-style: none; }
+.sidebar-session__menu summary::-webkit-details-marker { display: none; }
+.sidebar-session__menu summary:hover, .sidebar-session__menu[open] summary { background: var(--line); color: var(--text); }
+.sidebar-session__actions { position: absolute; right: 0; top: 30px; z-index: 5; width: 170px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); box-shadow: 0 10px 28px #0003; }
+.workbench__sessions .sidebar-session__actions button { display: block; width: 100%; padding: 8px; text-align: left; font-size: 11px; }
+.sidebar-rename { flex: 1; min-width: 0; }
+.sidebar-rename input { width: 100%; padding: 9px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); }
+.sidebar-empty, .sidebar-error { margin: 12px 9px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.sidebar-error { color: #bd6d33; }
+.sidebar-more { width: calc(100% - 10px); margin: 0 5px; font-size: 11px; }
+.workbench--empty .workbench__primary { display: grid; place-items: center; }
+@media (max-width: 720px) { .workbench__sessions { width: min(286px, 85vw); } }
+.live-steps { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 9px; }
+.live-steps__label { margin: 0 0 8px; color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.live-steps ol { margin: 0; padding: 0; list-style: none; }
+.live-steps li { display: flex; gap: 9px; align-items: flex-start; padding: 6px 0; }
+.live-steps li strong { display: block; font-weight: 650; }
+.live-steps li small { display: block; color: var(--muted); font-size: 10px; }
+.live-steps__dot { flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--accent); }
+.live-steps__dot--done { background: #579b6b; }
+.live-steps__dot--approval { background: #cf962e; }
+.workbench__changes-button { padding: 6px 8px; border: 0; background: transparent; color: var(--muted); font-size: 11px; }
+.workbench__changes-button:hover, .workbench__changes-button[aria-pressed="true"] { color: var(--text); background: var(--rail); }
+.project-changes__note { margin: 0 0 15px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.project-changes__files { max-height: 35vh; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.project-changes__files button { display: flex; justify-content: space-between; align-items: center; gap: 7px; width: 100%; padding: 7px; border: 0; background: transparent; text-align: left; font-size: 11px; }
+.project-changes__files button[aria-current="true"] { background: var(--soft); }
+.project-changes__files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-changes__files small { flex: none; color: var(--muted); font-size: 10px; }
+.project-changes__diff { margin-top: 15px; border-top: 1px solid var(--line); }
+.project-changes__diff h3 { overflow-wrap: anywhere; font-size: 11px; }
+.project-changes__diff pre { overflow: auto; max-height: 40vh; padding: 8px; background: var(--surface); font-size: 10px; white-space: pre; }
+@media (max-width: 620px) { .workbench__changes-button { padding-inline: 4px; font-size: 10px; } }
+.sidebar-group h3 button { flex: 1; min-width: 0; overflow: hidden; padding: 2px 0; border: 0; background: transparent; color: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; font-weight: inherit; }
+.sidebar-group h3 button:hover { color: var(--text); }
+.composer__context { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; overflow: hidden; color: var(--muted); font-size: 10px; }
+.composer__context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench__title input { max-width: min(24rem, 35vw); padding: 3px 6px; border: 1px solid var(--accent); border-radius: 4px; color: var(--text); background: var(--surface); font-size: 12px; }
+.workbench__sessions li button .sidebar-session__title > span,
+.workbench__sessions li button .sidebar-session__status { display: inline; }

@@ -17,6 +17,8 @@ const sessionsPayload = {
       title: "A",
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T01:00:00Z",
+      workspace_id: null,
+      pinned: false,
     },
     {
       session_id: "session-b",
@@ -24,6 +26,8 @@ const sessionsPayload = {
       title: "B",
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T02:00:00Z",
+      workspace_id: null,
+      pinned: false,
     },
   ],
 };
@@ -33,6 +37,109 @@ function json(value: unknown): Response {
 }
 
 describe("useSessions", () => {
+  it("requeries the current page after rename and pin changes", async () => {
+    const records = sessionsPayload.sessions.map((item) => ({ ...item }));
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.endsWith("/run")) return json(null);
+      if (path.startsWith("/v1/sessions?") && init?.method === "GET") {
+        const parameters = new URL(path, "http://local").searchParams;
+        const query = parameters.get("q")?.toLowerCase();
+        const matching = records.filter((item) => !query || item.title.toLowerCase().includes(query));
+        const ordered = matching.sort((a, b) => Number(b.pinned) - Number(a.pinned)
+          || (parameters.get("sort") === "title" ? a.title.localeCompare(b.title) : b.updated_at.localeCompare(a.updated_at)));
+        return json({ sessions: ordered });
+      }
+      if (path.startsWith("/v1/sessions/session-") && init?.method === "PATCH") {
+        const id = path.split("/").at(-1);
+        const item = records.find((record) => record.session_id === id)!;
+        Object.assign(item, JSON.parse(String(init.body)));
+        return json(item);
+      }
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    act(() => result.current.setSort("title"));
+    await waitFor(() => expect(result.current.sort).toBe("title"));
+    await act(() => result.current.renameSession("session-b", "0 First"));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-b", "session-a"]);
+    await act(() => result.current.pinSession("session-a", true));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-a", "session-b"]);
+    act(() => result.current.setQuery("0 First"));
+    await waitFor(() => expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-b"]));
+    await act(() => result.current.renameSession("session-b", "No longer matching"));
+    expect(result.current.sessions).toEqual([]);
+    expect(result.current.selectedSession?.title).toBe("No longer matching");
+  });
+
+  it("opens a session outside the currently loaded page", async () => {
+    const unseen = { ...sessionsPayload.sessions[0], session_id: "session-unseen" };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (String(url).startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (url === "/v1/sessions/session-unseen") return json(unseen);
+      if (url === "/v1/sessions/session-unseen/run") return json(null);
+      throw new Error(`unexpected URL ${String(url)}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.selectSession("session-unseen"));
+    await waitFor(() => expect(result.current.selectedSessionId).toBe("session-unseen"));
+    expect(result.current.sessions[0].session_id).toBe("session-unseen");
+  });
+  it("searches the server and keeps archive and rename actions durable", async () => {
+    const first = sessionsPayload.sessions[0];
+    let second = sessionsPayload.sessions[1];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.startsWith("/v1/sessions?") && path.includes("q=needle")) return json({ sessions: [first] });
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [second, first] });
+      if (path === "/v1/sessions/session-b" && init?.method === "PATCH") {
+        second = { ...second, title: "Renamed" };
+        return json(second);
+      }
+      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") return new Response(null, { status: 204 });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.renameSession("session-b", "Renamed"));
+    expect(result.current.sessions[0].title).toBe("Renamed");
+    await act(() => result.current.archiveSession("session-b"));
+    expect(result.current.sessions.map((item) => item.session_id)).toEqual(["session-a"]);
+    expect(result.current.selectedSessionId).toBe("session-a");
+    act(() => result.current.setQuery("needle"));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=needle"))).toBe(true));
+  });
+
+  it("keeps selected metadata during search and selects an archived record on view change", async () => {
+    const active = sessionsPayload.sessions[0];
+    const archived = sessionsPayload.sessions[1];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.includes("archived=true")) return json({ sessions: [archived] });
+      if (path.includes("q=missing")) return json({ sessions: [] });
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [active] });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.selectedSession?.session_id).toBe("session-a"));
+    act(() => result.current.setQuery("missing"));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(0));
+    expect(result.current.selectedSession?.session_id).toBe("session-a");
+    act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.selectedSession?.session_id).toBe("session-b"));
+    expect(result.current.selectedSession?.archived).toBe(true);
+  });
   it("creates and selects the first session explicitly", async () => {
     const created = {
       session_id: "session-new",
@@ -40,6 +147,8 @@ describe("useSessions", () => {
       title: null,
       created_at: "2026-12-01T03:00:00Z",
       updated_at: "2026-12-01T03:00:00Z",
+      workspace_id: null,
+      pinned: false,
     };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });
@@ -74,6 +183,8 @@ describe("useSessions", () => {
       title: null,
       created_at: "2026-12-01T03:00:00Z",
       updated_at: "2026-12-01T03:00:00Z",
+      workspace_id: null,
+      pinned: false,
     };
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       if (String(url).startsWith("/v1/sessions?")) return json({ sessions: [] });

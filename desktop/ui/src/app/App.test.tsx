@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
@@ -37,15 +37,22 @@ describe("App", () => {
       title: null,
       created_at: "2026-12-01T03:00:00Z",
       updated_at: "2026-12-01T03:00:00Z",
+      workspace_id: "project",
+      pinned: false,
     };
+    let createdOnce = false;
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       if (String(url).startsWith("/v1/sessions?")) {
-        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        return new Response(JSON.stringify({ sessions: createdOnce ? [created] : [] }), { status: 200 });
       }
       if (String(url).startsWith("/v1/tasks?")) {
         return new Response(JSON.stringify({ tasks: [], next_cursor: null }), { status: 200 });
       }
+      if (url === "/v1/context") {
+        return Response.json({ model: "test/model", workspaces: [{ workspace_id: "project", root: "/workspace/project" }] });
+      }
       if (url === "/v1/sessions" && init?.method === "POST") {
+        createdOnce = true;
         return new Response(JSON.stringify(created), { status: 201 });
       }
       if (url === "/v1/sessions/session-new/run") {
@@ -58,10 +65,10 @@ describe("App", () => {
     });
 
     render(<App fetcher={fetcher} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Create session" }));
+    fireEvent.click(await screen.findByRole("button", { name: "+ New session" }));
 
-    expect(await screen.findByRole("navigation", { name: "Sessions" })).toBeVisible();
-    expect(screen.getByRole("button", { name: /New conversation/ })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(screen.getByRole("button", { name: /New conversation/ })).toHaveAttribute("aria-current", "page"));
+    expect(screen.getByRole("navigation", { name: "Sessions" })).toBeVisible();
   });
 
   it("validates a restored token and returns to recovery on 401", async () => {

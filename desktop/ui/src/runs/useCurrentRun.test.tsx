@@ -109,6 +109,43 @@ describe("useCurrentRun", () => {
     expect(refreshTimeline).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes durable tool activity while the run is still executing", async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { streamController = controller; } });
+    const running = { ...run("a"), journal_version: 2, journal_sequence: 4, tool_calls: [{
+      tool_call_id: "call", name: "read_file", approval_scope: "workspace", workspace_id: "project",
+      approval_preview: null, requires_approval: false, approved: true, settled: true,
+    }] };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+      String(url).includes("/events") ? new Response(stream) : Response.json(running));
+    const refreshTimeline = vi.fn().mockResolvedValue(undefined);
+    const { result, unmount } = renderHook(() => useCurrentRun(new ApiClient(credential, fetcher), "a", run("a"), refreshTimeline));
+    await waitFor(() => expect(streamController).toBeDefined());
+    streamController?.enqueue(new TextEncoder().encode(`id: 1\ndata: ${JSON.stringify({
+      event_id: 1, kind: "tool.completed", session_id: "a", run_id: "run-a", status: "running",
+      journal_version: 2, journal_sequence: 4, created_at: "2026-12-01T00:00:00Z",
+    })}\n\n`));
+    await waitFor(() => expect(result.current.run?.journal_sequence).toBe(4));
+    await waitFor(() => expect(refreshTimeline).toHaveBeenCalled());
+    unmount();
+  });
+
+  it("offers a retry after the live feed pauses", async () => {
+    let recovered = false;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).includes("/events")) return new Response("");
+      if (String(url).includes("/runs/")) return Response.json(run("a"));
+      if (url === "/v1/sessions/a/run") return Response.json(run("a", recovered ? "completed" : "running"));
+      throw new Error(`unexpected URL ${String(url)}`);
+    });
+    const { result } = renderHook(() => useCurrentRun(new ApiClient(credential, fetcher), "a", run("a"), vi.fn().mockResolvedValue(undefined)));
+    await waitFor(() => expect(result.current.notice).toMatch(/Live updates paused/));
+    recovered = true;
+    await act(() => result.current.retryFollow());
+    expect(result.current.notice).toBeNull();
+    expect(result.current.run?.status).toBe("completed");
+  });
+
   it("aborts an active follower when its session workbench unmounts", async () => {
     const stream: { signal?: AbortSignal } = {};
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {

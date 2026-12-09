@@ -1,5 +1,7 @@
 import type { RunStatus, TimelineInteraction } from "../api/types";
+import type { ApiClient } from "../api/client";
 import type { CurrentRunController } from "../runs/useCurrentRun";
+import { ArtifactActions } from "./ArtifactActions";
 
 const statusLabel: Record<RunStatus, string> = {
   created: "Task queued",
@@ -27,9 +29,11 @@ const recovery = new Map<string, string>([
   ["journal_conflict", "The run changed while it was being saved. Refresh the session before sending another message."],
 ]);
 
-export function RunFeedback({ currentRun, onOpenModelSettings }: {
+export function RunFeedback({ currentRun, onOpenModelSettings, seenToolIds = new Set<string>(), client }: {
   currentRun: Pick<CurrentRunController, "run" | "busy" | "decide">;
   onOpenModelSettings?: () => void;
+  seenToolIds?: Set<string>;
+  client?: ApiClient;
 }) {
   const { run } = currentRun;
   if (!run) return null;
@@ -46,6 +50,13 @@ export function RunFeedback({ currentRun, onOpenModelSettings }: {
         {failed ? <p>{recovery.get(failureCode) ?? "Harness could not finish this task. Review the conversation and send your request again."}</p> : null}
       </div>
       {failed && modelFailure && <button type="button" onClick={onOpenModelSettings}>Open model settings</button>}
+      {run.tool_calls.some((call) => !seenToolIds.has(call.tool_call_id)) && <div className="live-steps" aria-label="Live execution steps">
+        <p className="live-steps__label">Execution steps</p>
+        <ol>{run.tool_calls.filter((call) => !seenToolIds.has(call.tool_call_id)).map((call) => <li key={call.tool_call_id}>
+          <span className={`live-steps__dot live-steps__dot--${call.tool_call_id === run.pending_tool_call_id ? "approval" : call.settled ? "done" : "running"}`} aria-hidden="true" />
+          <span><strong>{call.name}</strong><small>{call.tool_call_id === run.pending_tool_call_id ? "Approval required" : call.approved === false ? "Denied" : call.settled ? "Finished" : "Running"}</small></span>
+        </li>)}</ol>
+      </div>}
       {pending ? (
         <>
           <p><strong>{pending.name}</strong> in {pending.workspace_id}</p>
@@ -60,7 +71,7 @@ export function RunFeedback({ currentRun, onOpenModelSettings }: {
       ) : null}
       {run.final_artifacts.length > 0 && (
         <ul>{run.final_artifacts.map((artifact) =>
-          <li key={artifact.artifact_id}>{artifact.name || "Output artifact"} · {artifact.media_type} · {artifact.size_bytes.toLocaleString()} bytes</li>
+          <li key={artifact.artifact_id}>{client ? <ArtifactActions client={client} run={run} artifact={artifact} /> : <>{artifact.name || "Output artifact"} · {artifact.media_type} · {artifact.size_bytes.toLocaleString()} bytes</>}</li>
         )}</ul>
       )}
     </section>

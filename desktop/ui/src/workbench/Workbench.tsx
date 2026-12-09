@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
+import type { WorkspaceView } from "../app/DesktopContext";
 import type { SessionController } from "../sessions/useSessions";
 import { useTimeline } from "../sessions/useTimeline";
 import { useCurrentRun } from "../runs/useCurrentRun";
 import { ConversationPane } from "./ConversationPane";
 import { RunContextPane } from "./RunContextPane";
+import { ProjectChangesPane } from "./ProjectChangesPane";
 import { SessionPane } from "./SessionPane";
 import "./workbench.css";
 
@@ -19,30 +21,39 @@ const runLabels: Record<string, string> = {
 export type WorkbenchProps = {
   client: ApiClient;
   sessions: SessionController;
-  selectedSessionId: string;
+  selectedSessionId: string | null;
+  workspaces?: WorkspaceView[];
+  model?: string;
   onOpenModelSettings?: () => void;
 };
 
-export function Workbench({ client, sessions, selectedSessionId, onOpenModelSettings }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, workspaces = [], model, onOpenModelSettings }: WorkbenchProps) {
+  const activeId = selectedSessionId ?? "";
   const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
   function setMessage(message: string) {
     setDrafts((current) => {
-      const previous = current.get(selectedSessionId);
+      const previous = current.get(activeId);
       if (message === (previous?.message ?? "")) return current;
       const next = new Map(current);
-      next.set(selectedSessionId, { message, revision: (previous?.revision ?? 0) + 1 });
+      next.set(activeId, { message, revision: (previous?.revision ?? 0) + 1 });
       return next;
     });
   }
   function clearMessage(revision: number) {
     setDrafts((current) => {
-      if (current.get(selectedSessionId)?.revision !== revision) return current;
+      if (current.get(activeId)?.revision !== revision) return current;
       const next = new Map(current);
-      next.delete(selectedSessionId);
+      next.delete(activeId);
       return next;
     });
   }
 
+  if (!selectedSessionId) {
+    return <div className="workbench workbench--empty workbench--context-collapsed">
+      <SessionPane sessions={sessions} workspaces={workspaces} />
+      <div className="workbench__primary"><div className="conversation__empty"><h2>Start a project conversation</h2><p>Select a project in the sidebar to create a session.</p></div></div>
+    </div>;
+  }
   return (
     <SelectedSessionWorkbench
       onOpenModelSettings={onOpenModelSettings}
@@ -54,11 +65,13 @@ export function Workbench({ client, sessions, selectedSessionId, onOpenModelSett
       client={client}
       sessions={sessions}
       selectedSessionId={selectedSessionId}
+      workspaces={workspaces}
+      model={model}
     />
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenModelSettings, message, draftRevision, setMessage, clearMessage }: WorkbenchProps & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspaces, model, onOpenModelSettings, message, draftRevision, setMessage, clearMessage }: Omit<WorkbenchProps, "selectedSessionId"> & { selectedSessionId: string } & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -75,6 +88,9 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
   const [contextCollapsed, setContextCollapsed] = useState(
     () => window.harnessDesktop?.getPanelCollapsed?.("context") ?? (localStorage.getItem(CONTEXT_KEY) !== "false"),
   );
+  const [contextTab, setContextTab] = useState<"run" | "changes">("run");
+  const [renaming, setRenaming] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
   const previousPanels = useRef({ sessionsCollapsed, contextCollapsed });
 
   function savePanel(panel: "sessions" | "context", collapsed: boolean) {
@@ -92,6 +108,12 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
     const collapsed = !contextCollapsed;
     savePanel("context", collapsed);
     setContextCollapsed(collapsed);
+  }
+
+  function showChanges() {
+    setContextTab("changes");
+    savePanel("context", false);
+    setContextCollapsed(false);
   }
 
   useEffect(() => {
@@ -114,7 +136,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
       if (event.key === "Tab") {
         const panel = document.getElementById(contextOverlay ? "run-context-panel" : sessionsOverlay ? "sessions-panel" : "");
         if (!panel) return;
-        const focusable = [...panel.querySelectorAll<HTMLElement>("button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])")];
+        const focusable = [...panel.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")];
         const first = focusable[0];
         const last = focusable.at(-1);
         if (!first) { event.preventDefault(); panel.focus(); return; }
@@ -141,12 +163,12 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
     return () => document.removeEventListener("keydown", handleOverlayKey);
   }, [contextCollapsed, sessionsCollapsed]);
 
-  const selected = sessions.sessions.find((session) => session.session_id === selectedSessionId);
+  const selected = sessions.selectedSession?.session_id === selectedSessionId ? sessions.selectedSession : sessions.sessions.find((session) => session.session_id === selectedSessionId);
   const status = currentRun.run?.status ?? "idle";
 
   return (
     <div className={`workbench ${sessionsCollapsed ? "workbench--sessions-collapsed" : ""} ${contextCollapsed ? "workbench--context-collapsed" : ""}`}>
-      {!sessionsCollapsed ? <SessionPane sessions={sessions} /> : null}
+      {!sessionsCollapsed ? <SessionPane sessions={sessions} workspaces={workspaces} activeRun={currentRun.run} /> : null}
       {!sessionsCollapsed && <button type="button" tabIndex={-1} aria-label="Close sessions panel" className="workbench__scrim workbench__scrim--sessions" onClick={toggleSessions} />}
       <div className="workbench__primary">
         <header className="workbench__toolbar">
@@ -155,9 +177,12 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
               <span className="panel-icon panel-icon--sessions" aria-hidden="true" />
             </button>
             <span className="workbench__toolbar-divider" aria-hidden="true" />
-            <div className="workbench__title"><small>Conversation</small><h2 title={selected?.title ?? "New conversation"}>{selected?.title || "New conversation"}</h2></div>
+            <div className="workbench__title"><small>{selected?.workspace_id ? workspaces?.find((item) => item.workspace_id === selected.workspace_id)?.root.split(/[\\/]/).filter(Boolean).at(-1) || "Unavailable project" : "Unassigned"}</small>{renaming ? <form onSubmit={(event) => { event.preventDefault(); setRenaming(false); if (newTitle.trim()) void sessions.renameSession(selectedSessionId, newTitle.trim()); }}><input autoFocus aria-label="Conversation title" value={newTitle} maxLength={256} onChange={(event) => setNewTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); }} /></form> : <h2 title={selected?.title ?? "New conversation"}>{selected?.title || "New conversation"}</h2>}</div>
+            {selected && !renaming ? <button type="button" className="panel-toggle" aria-label="Rename conversation" onClick={() => { setNewTitle(selected.title || ""); setRenaming(true); }}>✎</button> : null}
           </div>
           <div className="workbench__toolbar-end">
+            <button type="button" className="workbench__changes-button" aria-pressed={!contextCollapsed && contextTab === "run"} onClick={() => { setContextTab("run"); savePanel("context", false); setContextCollapsed(false); }}>Activity</button>
+            {selected?.workspace_id && <button type="button" className="workbench__changes-button" onClick={showChanges}>Changes</button>}
             <span className={`workbench__status workbench__status--${status}`}><span aria-hidden="true" />{runLabels[status] ?? "Ready"}</span>
             <button ref={contextToggle} type="button" className="panel-toggle" onClick={toggleContext} aria-label={contextCollapsed ? "Show run context" : "Collapse run context"} aria-controls="run-context-panel" aria-expanded={!contextCollapsed} title={contextCollapsed ? "Show run context" : "Collapse run context"}>
               <span className="panel-icon panel-icon--context" aria-hidden="true" />
@@ -165,16 +190,22 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, onOpenM
           </div>
         </header>
         <ConversationPane timeline={timeline} currentRun={currentRun} message={message} draftRevision={draftRevision} setMessage={setMessage} clearMessage={clearMessage}
+          client={client}
+          model={model}
+          project={selected?.workspace_id ? workspaces?.find((item) => item.workspace_id === selected.workspace_id)?.root.split(/[\\/]/).filter(Boolean).at(-1) || "Unavailable project" : "Unassigned"}
+          readOnlyReason={selected?.archived ? "This conversation is archived. Restore it to continue." : selected?.workspace_id && !workspaces?.some((item) => item.workspace_id === selected.workspace_id) ? "This project is unavailable. Add the folder in Projects to continue." : undefined}
           onOpenModelSettings={onOpenModelSettings}
           onAccepted={() => {
-            if (!sessions.sessions.find((session) => session.session_id === selectedSessionId)?.title) {
+            if (!selected?.title) {
               void sessions.refreshSessionTitle(selectedSessionId);
             }
           }}
         />
       </div>
       {!contextCollapsed && <button type="button" tabIndex={-1} aria-label="Close run context panel" className="workbench__scrim workbench__scrim--context" onClick={toggleContext} />}
-      {!contextCollapsed ? <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
+      {!contextCollapsed ? contextTab === "changes" && selected?.workspace_id
+        ? <ProjectChangesPane client={client} sessionId={selectedSessionId} refreshKey={currentRun.run?.terminal ? currentRun.run.journal_version : 0} />
+        : <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
     </div>
   );
 }
