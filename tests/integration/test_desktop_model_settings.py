@@ -47,6 +47,18 @@ def test_credentials_scoped_and_environment_fallback(tmp_path, monkeypatch, vaul
     assert not vault and settings.resolve(local).key is None
 
 
+def test_deepseek_endpoint_uses_its_environment_key(tmp_path, monkeypatch, vault):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-env-key")
+    settings = DesktopModelSettings(tmp_path / "prefs.json", "deepseek/deepseek-chat")
+
+    explicit = Endpoint.parse("deepseek/deepseek-chat", "https://api.deepseek.com/")
+    default = Endpoint.parse("deepseek/deepseek-chat", "")
+
+    assert explicit == Endpoint("deepseek/deepseek-chat", "https://api.deepseek.com")
+    assert settings.resolve(default).key == "deepseek-env-key"
+    assert settings.resolve(default).source == "Environment"
+
+
 def test_project_model_credentials_apply_until_desktop_settings_are_saved(tmp_path, vault):
     settings = DesktopModelSettings(
         tmp_path / "prefs.json",
@@ -99,7 +111,7 @@ def test_pinned_settings_survive_edit(tmp_path, vault):
 
 
 def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vault):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     calls = []
 
     class Provider(BaseHTTPRequestHandler):
@@ -134,7 +146,7 @@ def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vau
         ServicePaths(
             tmp_path / "run", tmp_path / "tools", tmp_path / "control", tmp_path / "artifacts"
         ),
-        "openai/project",
+        "deepseek/deepseek-chat",
     )
 
     async def start(base, restart=False):
@@ -160,7 +172,11 @@ def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vau
                     assert (await client.get(path)).json()["needs_key"]
                     state = await service.submit(session.session_id, "Hello", "missing")
                     assert state.failure.code == RunErrorCode.MODEL_CONFIG_MISSING
-                    body = {"model": "openai/local", "api_base": base, "api_key": "reject-me"}
+                    body = {
+                        "model": "deepseek/deepseek-chat",
+                        "api_base": base,
+                        "api_key": "reject-me",
+                    }
                     with socket.socket() as offline:
                         offline.bind(("127.0.0.1", 0))
                         unavailable = await client.post(
@@ -175,9 +191,9 @@ def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vau
                     rejected = await client.post(path + "/test", json=body)
                     assert rejected.json()["error"]["code"] == "model_auth_failed"
                     assert "reject-me" not in rejected.text
-                    assert (await client.get(path)).json()["model"] == "openai/project"
+                    assert (await client.get(path)).json()["model"] == "deepseek/deepseek-chat"
                     assert not settings.path.exists() and not vault
-                    monkeypatch.setenv("OPENAI_API_KEY", "cloud-only")
+                    monkeypatch.setenv("DEEPSEEK_API_KEY", "cloud-only")
                     no_key = {**body, "api_key": ""}
                     assert (await client.post(path + "/test", json=no_key)).status_code == 204
                     assert calls[-1][1] == "Bearer local-no-key"
@@ -189,7 +205,11 @@ def test_desktop_configuration_probe_chat_and_restart(tmp_path, monkeypatch, vau
                 assert "endpoint-key" not in view.text
                 state = await service.submit(session.session_id, "Hello", "chat")
                 assert state.final_text == "Confirmed."
-                assert calls[-1] == ("/v1/chat/completions", "Bearer endpoint-key", "local")
+                assert calls[-1] == (
+                    "/v1/chat/completions",
+                    "Bearer endpoint-key",
+                    "deepseek-chat",
+                )
         finally:
             await service.close()
 

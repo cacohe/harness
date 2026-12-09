@@ -131,7 +131,11 @@ class SettingsRepairNeeded(RuntimeError):
 
 def missing_key_notice(settings: DesktopSettings) -> str | None:
     provider, _, _ = settings.model.partition("/")
-    variable = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(provider)
+    variable = {
+        "openai": "OPENAI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+    }.get(provider)
     if variable and not settings.api_key and not os.environ.get(variable):
         return f"Enter a provider API key, set {variable}, or choose another model."
     return None

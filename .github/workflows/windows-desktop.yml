@@ -47,6 +47,23 @@ jobs:
           $expected = (Get-Content desktop/release/installer/SHA256SUMS.txt).Split(' ')[0]
           $actual = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expected -ne $actual) { throw 'Installer checksum mismatch.' }
+          $configDirectory = Join-Path $env:APPDATA 'harness'
+          $configPath = Join-Path $configDirectory 'config.toml'
+          New-Item -ItemType Directory -Force $configDirectory | Out-Null
+          @'
+          schema_version = 1
+          profile_id = "default"
+          data_root = "data"
+
+          [server]
+          port = 8765
+
+          [model]
+          name = "deepseek/deepseek-chat"
+          api_base = "https://api.deepseek.com"
+          credential = "keyring:agent-harness.model/00000000000000000000000000000000"
+          '@ | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+          $configBefore = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
           $install = Join-Path $env:RUNNER_TEMP 'HarnessPreviewInstall'
           $installTimer = [System.Diagnostics.Stopwatch]::StartNew()
           $process = Start-Process $installer[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru
@@ -57,6 +74,8 @@ jobs:
           $installTimer.Stop()
           Write-Output "Silent install completed in $([math]::Round($installTimer.Elapsed.TotalSeconds, 1)) seconds."
           if ($process.ExitCode -ne 0) { throw "Silent install failed: $($process.ExitCode)" }
+          $configAfter = (Get-FileHash -LiteralPath $configPath -Algorithm SHA256).Hash
+          if ($configAfter -ne $configBefore) { throw 'Installer changed the current user configuration.' }
           $backend = Join-Path $install 'resources/backend/HarnessBackend.exe'
           foreach ($path in @($backend, (Join-Path $install 'Harness.exe'), (Join-Path $install 'resources/app.asar'), (Join-Path $install 'resources/backend/src/desktop/ui_dist/.vite/manifest.json'))) {
             if (-not (Test-Path $path -PathType Leaf)) { throw "Installed file missing: $path" }
