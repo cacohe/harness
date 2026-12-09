@@ -23,6 +23,7 @@ from src.service.permissions import (
     PermissionRule,
     PersistentPermissionPolicy,
 )
+from src.service.project_changes import project_changes, project_diff
 
 
 class UnknownSessionError(LookupError):
@@ -170,6 +171,18 @@ class LocalAgentService:
     ) -> ConversationPage:
         await self._owned(session_id)
         return await self._reader.read_page(SessionId(session_id), before_sequence, limit)
+
+    def _project_root(self, record: SessionRecord):
+        workspace = next((item for item in self.workspaces if item.workspace_id == record.workspace_id), None)
+        if workspace is None:
+            raise ValueError("Session project is unavailable")
+        return workspace.root
+
+    async def read_project_changes(self, session_id: str) -> dict[str, object]:
+        return await project_changes(self._project_root(await self._owned(session_id)))
+
+    async def read_project_diff(self, session_id: str, path: str) -> dict[str, object]:
+        return await project_diff(self._project_root(await self._owned(session_id)), path)
 
     async def set_session_archived(self, session_id: str, *, archived: bool) -> None:
         async with self._lock:

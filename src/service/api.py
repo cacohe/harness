@@ -358,6 +358,18 @@ def create_app(
         page = await service.read_timeline(session_id, before_sequence=before, limit=limit)
         return JSONResponse(timeline_page_view(page), headers={"Cache-Control": "no-store"})
 
+    @routes.get("/sessions/{session_id}/project-changes")
+    async def session_project_changes(session_id: str) -> JSONResponse:
+        return JSONResponse(
+            await service.read_project_changes(session_id), headers={"Cache-Control": "no-store"}
+        )
+
+    @routes.get("/sessions/{session_id}/project-changes/diff")
+    async def session_project_diff(session_id: str, path: str) -> JSONResponse:
+        return JSONResponse(
+            await service.read_project_diff(session_id, path), headers={"Cache-Control": "no-store"}
+        )
+
     @routes.get("/sessions/{session_id}/run")
     async def current_run(session_id: str) -> JSONResponse:
         state = await service.current_run(session_id)

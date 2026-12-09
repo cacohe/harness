@@ -155,6 +155,47 @@ def test_project_runs_isolate_tool_catalog_and_shared_checkout(tmp_path):
     asyncio.run(scenario())
 
 
+def test_project_changes_routes_require_bound_authorized_git_project(tmp_path):
+    import subprocess
+
+    from src.service.api import create_app
+
+    async def scenario():
+        project = tmp_path / "project"
+        project.mkdir()
+        subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
+        (project / "draft.txt").write_text("private draft")
+
+        class Model:
+            async def complete(self, request):
+                return ModelResponse("done")
+
+        config = LocalServiceConfig(
+            ServicePaths(tmp_path / "runs.db", tmp_path / "tools.db", tmp_path / "control.db", tmp_path / "artifacts"),
+            "test/model", workspaces=(WorkspaceConfig("project", project.resolve()),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        token = MemoryTokenStore().load_or_create("default")
+        app = create_app(service, LocalAuthenticator(token, port=8765), max_request_bytes=4096, max_list_items=128)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                bound = await service.create_session(workspace_id="project")
+                legacy = await service.create_session()
+                path = f"/v1/sessions/{bound.session_id}/project-changes"
+                assert (await client.get(path)).status_code == 401
+                client.headers["Authorization"] = f"Bearer {token}"
+                response = await client.get(path)
+                assert response.status_code == 200
+                assert response.json()["files"][0]["path"] == "draft.txt"
+                assert (await client.get(path + "/diff", params={"path": "draft.txt"})).json()["diff"] == ""
+                assert (await client.get(path + "/diff", params={"path": "../secret"})).status_code == 400
+                assert (await client.get(f"/v1/sessions/{legacy.session_id}/project-changes")).status_code == 400
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
     from src.service.api import create_app
 
