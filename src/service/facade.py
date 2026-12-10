@@ -119,8 +119,10 @@ class LocalAgentService:
             ):
                 raise ValueError("Project path contains a link")
         canonical = root.resolve(strict=True)
-        if any(path.resolve(strict=False).is_relative_to(canonical) for path in registry.protected):
-            raise ValueError("Project contains service data")
+        for path in registry.protected:
+            protected = path.resolve(strict=False)
+            if protected.is_relative_to(canonical) or canonical.is_relative_to(protected):
+                raise ValueError("Project contains service data")
         async with self._scope_lock:
             for existing in self.workspaces:
                 if existing.root.resolve(strict=True) == canonical:

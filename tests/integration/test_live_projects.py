@@ -318,6 +318,11 @@ def test_add_rejects_symlink_service_data_and_failed_persistence(tmp_path):
         )
         service = await create_local_service(config, ServiceDependencies(model=Model()))
         try:
+            artifact_child = config.paths.artifact_root / "child"
+            artifact_child.mkdir()
+            (artifact_child / "internal.txt").write_text("private", encoding="utf-8")
+            with pytest.raises(ValueError, match="service data"):
+                await service.add_project(artifact_child)
             with pytest.raises(ValueError):
                 await service.add_project(link)
             with pytest.raises(ValueError):
