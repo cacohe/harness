@@ -19,6 +19,8 @@
       "preload.cjs",
       "preferences.cjs",
       "notification.cjs",
+      "launch-request.cjs",
+      "project-control.cjs",
       "package.json"
     ],
     "directories": {

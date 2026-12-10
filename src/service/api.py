@@ -130,6 +130,7 @@ def create_app(
     model_settings: DesktopModelSettings | None = None,
     desktop_sessions: DesktopSessionManager | None = None,
     desktop_ui_root: Path | None = None,
+    native_control_secret: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

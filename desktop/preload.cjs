@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("harnessDesktop", {
   reconnect: () => ipcRenderer.send("harness:reconnect"),
   openSettings: () => ipcRenderer.send("harness:settings"),
+  chooseProject: (token) => ipcRenderer.invoke("harness:choose-project", token),
+  removeProject: (token, workspaceId) => ipcRenderer.invoke("harness:remove-project", token, workspaceId),
   getPanelCollapsed: (panel) => ipcRenderer.sendSync("harness:read-panel", panel),
   setPanelCollapsed: (panel, value) => ipcRenderer.send("harness:write-panel", panel, value),
   getAppearance: () => ipcRenderer.sendSync("harness:read-appearance"),

@@ -3,26 +3,11 @@ const { join } = require("node:path");
 const { uiPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
 const { notificationBody } = require("./notification.cjs");
-
-function readLaunchUrl() {
-  const input = readFileSync(0, "utf8").trim();
-  if (input.length > 512) throw new Error("Invalid launch request");
-  const url = new URL(input);
-  if (
-    url.protocol !== "http:" ||
-    url.hostname !== "127.0.0.1" ||
-    !url.port ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/desktop" ||
-    url.search ||
-    !/^#bootstrap=[A-Za-z0-9_-]{43}$/.test(url.hash)
-  ) throw new Error("Invalid launch request");
-  return url;
-}
+const { parseLaunchRequest } = require("./launch-request.cjs");
+const { createProjectControl } = require("./project-control.cjs");
 
 async function openWindow() {
-  const launchUrl = readLaunchUrl();
+  const { url: launchUrl, nativeSecret } = parseLaunchRequest(readFileSync(0, "utf8"));
   await app.whenReady();
   const ui = uiPreferences(app.getPath("userData"));
   nativeTheme.themeSource = ui.getAppearance().mode;
@@ -59,6 +44,15 @@ async function openWindow() {
     return event.sender === window.webContents && frame && frame === window.webContents.mainFrame
       && new URL(frame.url).origin === launchUrl.origin;
   }
+  const projects = createProjectControl({ dialog, window, origin: launchUrl.origin, nativeSecret });
+  ipcMain.handle("harness:choose-project", async (event, token) => {
+    if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");
+    return projects.chooseProject(token);
+  });
+  ipcMain.handle("harness:remove-project", async (event, token, workspaceId) => {
+    if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");
+    return projects.removeProject(token, workspaceId);
+  });
   ipcMain.on("harness:read-panel", (event, panel) => {
     event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && ui.getPanel(panel);
   });
