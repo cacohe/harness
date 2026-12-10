@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach } from "vitest";
 import type { TimelineInteraction } from "../api/types";
 import { ConversationPane } from "./ConversationPane";
@@ -52,4 +52,36 @@ it.each([
 
   expect(await within(user).findByRole("alert")).toHaveTextContent("Could not copy message");
   expect(within(user).getByText(/First line/)).toHaveTextContent("First line Second line");
+});
+
+it("announces each repeated copy attempt and result", async () => {
+  const copyText = vi.fn().mockResolvedValue(true);
+  Object.defineProperty(window, "harnessDesktop", { configurable: true, value: { copyText } });
+  renderConversation();
+  const [user] = screen.getAllByRole("article");
+  const button = within(user).getByRole("button", { name: "Copy user message" });
+
+  fireEvent.click(button);
+  expect(await within(user).findByRole("status")).toHaveTextContent("Copied to clipboard");
+  fireEvent.click(button);
+  expect(within(user).getByRole("status")).toHaveTextContent("Copying message");
+  await waitFor(() => expect(within(user).getByRole("status")).toHaveTextContent("Copied to clipboard"));
+  expect(copyText).toHaveBeenCalledTimes(2);
+});
+
+it("ignores an older copy result when a newer request finishes first", async () => {
+  const pending: Array<{ resolve(value: boolean): void }> = [];
+  const copyText = vi.fn(() => new Promise<boolean>((resolve) => pending.push({ resolve })));
+  Object.defineProperty(window, "harnessDesktop", { configurable: true, value: { copyText } });
+  renderConversation();
+  const [user] = screen.getAllByRole("article");
+  const button = within(user).getByRole("button", { name: "Copy user message" });
+
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(pending).toHaveLength(2);
+  await act(async () => pending[1].resolve(true));
+  expect(within(user).getByRole("status")).toHaveTextContent("Copied to clipboard");
+  await act(async () => pending[0].resolve(false));
+  expect(within(user).getByRole("status")).toHaveTextContent("Copied to clipboard");
 });

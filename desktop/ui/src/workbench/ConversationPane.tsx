@@ -102,7 +102,8 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
 }
 
 function Interaction({ interaction }: { interaction: TimelineInteraction }) {
-  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+  const copyRequestId = useRef(0);
   if (interaction.kind === "tool_batch") {
     return <ToolBatch interaction={interaction} />;
   }
@@ -110,11 +111,13 @@ function Interaction({ interaction }: { interaction: TimelineInteraction }) {
   const text = interaction.text;
 
   async function copyMessage() {
+    const requestId = ++copyRequestId.current;
+    setCopyStatus("copying");
     try {
       const copied = await window.harnessDesktop?.copyText(text);
-      setCopyStatus(copied ? "copied" : "failed");
+      if (requestId === copyRequestId.current) setCopyStatus(copied ? "copied" : "failed");
     } catch {
-      setCopyStatus("failed");
+      if (requestId === copyRequestId.current) setCopyStatus("failed");
     }
   }
 
@@ -127,7 +130,7 @@ function Interaction({ interaction }: { interaction: TimelineInteraction }) {
       <p>{interaction.text}</p>
       {copyStatus !== "idle" ? (
         <p role={copyStatus === "failed" ? "alert" : "status"} className="interaction__copy-status">
-          {copyStatus === "copied" ? "Copied to clipboard" : "Could not copy message"}
+          {copyStatus === "copying" ? "Copying message" : copyStatus === "copied" ? "Copied to clipboard" : "Could not copy message"}
         </p>
       ) : null}
     </article>
