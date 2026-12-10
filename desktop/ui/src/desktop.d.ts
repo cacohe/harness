@@ -1,5 +1,6 @@
 interface Window {
   harnessDesktop?: {
+    copyText(text: string): Promise<boolean>;
     openSettings(): void;
     reconnect(): void;
     getPanelCollapsed(panel: "sessions" | "context"): boolean;
