@@ -45,9 +45,17 @@ async function openWindow() {
       && new URL(frame.url).origin === launchUrl.origin;
   }
   const projects = createProjectControl({ dialog, window, origin: launchUrl.origin, nativeSecret });
-  ipcMain.handle("harness:choose-project", async (event, token) => {
+  ipcMain.handle("harness:choose-project", async (event) => {
+    if (!fromWorkbench(event)) throw new Error("Unauthorized project request");
+    return projects.chooseProject();
+  });
+  ipcMain.handle("harness:authorize-project", async (event, token, selectionId) => {
     if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");
-    return projects.chooseProject(token);
+    return projects.authorizeProject(token, selectionId);
+  });
+  ipcMain.handle("harness:cancel-project-selection", async (event, selectionId) => {
+    if (!fromWorkbench(event)) throw new Error("Unauthorized project request");
+    return projects.cancelProjectSelection(selectionId);
   });
   ipcMain.handle("harness:remove-project", async (event, token, workspaceId) => {
     if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");

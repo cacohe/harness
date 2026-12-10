@@ -13,25 +13,67 @@ test("cancelled picker never sends a project grant", async () => {
   assert.equal(requests.length, 0);
 });
 
-test("native confirmation grants only the chosen folder with the private secret", async () => {
+test("chosen folder stays pending until its opaque selection is authorized", async () => {
   const requests = [];
   const control = createProjectControl({
-    dialog: {
-      showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\work\\project"] }),
-      showMessageBox: async () => ({ response: 1 }),
-    },
+    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\work\\project"] }) },
     window: {}, origin: "http://127.0.0.1:8765", nativeSecret: "secret",
+    makeSelectionId: () => "selection-1", now: () => 1_000, selectionTtlMs: 60_000,
     fetcher: async (...args) => {
       requests.push(args);
       return Response.json({ workspace_id: "project", root: "C:\\work\\project" });
     },
   });
-  const result = await control.chooseProject("bearer");
+  assert.deepEqual(await control.chooseProject(), {
+    selection: { id: "selection-1", root: "C:\\work\\project", expiresAt: 61_000 },
+  });
+  assert.equal(requests.length, 0);
+  const result = await control.authorizeProject("bearer", "selection-1");
   assert.equal(result.project.workspace_id, "project");
   assert.equal(requests.length, 1);
   assert.equal(requests[0][0], "http://127.0.0.1:8765/v1/projects");
   assert.equal(JSON.parse(requests[0][1].body).root, "C:\\work\\project");
   assert.equal(requests[0][1].headers["X-Harness-Native-Control"], "secret");
+  await assert.rejects(
+    control.authorizeProject("bearer", "selection-1"),
+    /selection is no longer available/i,
+  );
+  assert.equal(requests.length, 1);
+});
+
+test("cancelled project selection cannot be authorized", async () => {
+  const requests = [];
+  const control = createProjectControl({
+    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\work\\project"] }) },
+    window: {}, origin: "http://127.0.0.1:8765", nativeSecret: "secret",
+    makeSelectionId: () => "selection-1", now: () => 1_000,
+    fetcher: async (...args) => { requests.push(args); throw new Error("unexpected request"); },
+  });
+  await control.chooseProject();
+  assert.deepEqual(control.cancelProjectSelection("selection-1"), { cancelled: true });
+  await assert.rejects(
+    control.authorizeProject("bearer", "selection-1"),
+    /selection is no longer available/i,
+  );
+  assert.equal(requests.length, 0);
+});
+
+test("expired project selection cannot be authorized", async () => {
+  let currentTime = 1_000;
+  const requests = [];
+  const control = createProjectControl({
+    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\work\\project"] }) },
+    window: {}, origin: "http://127.0.0.1:8765", nativeSecret: "secret",
+    makeSelectionId: () => "selection-1", now: () => currentTime, selectionTtlMs: 500,
+    fetcher: async (...args) => { requests.push(args); throw new Error("unexpected request"); },
+  });
+  await control.chooseProject();
+  currentTime = 1_501;
+  await assert.rejects(
+    control.authorizeProject("bearer", "selection-1"),
+    /selection has expired/i,
+  );
+  assert.equal(requests.length, 0);
 });
 
 test("removal confirms the server's folder and uses native control", async () => {
