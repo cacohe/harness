@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import stat
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext
+from hashlib import sha256
+from pathlib import Path
 
 from src.application.agent import Agent, AgentSession
 from src.application.runtime import RuntimeBusyError
@@ -24,6 +27,7 @@ from src.service.permissions import (
     PersistentPermissionPolicy,
 )
 from src.service.project_changes import project_changes, project_diff
+from src.service.project_registry import ProjectRegistry, ProjectSnapshot
 
 
 class UnknownSessionError(LookupError):
@@ -45,10 +49,15 @@ class LocalAgentService:
         model: str,
         workspaces: tuple[WorkspaceConfig, ...],
         model_settings: DesktopModelSettings | None = None,
+        *,
+        project_registry: ProjectRegistry | None = None,
+        fixed_project_ids: frozenset[str] = frozenset(),
     ) -> None:
         self._model_settings = model_settings
         self.model = model
-        self.workspaces = workspaces
+        self._workspaces = workspaces
+        self._project_registry = project_registry
+        self._fixed_project_ids = fixed_project_ids
         self._agent = agent
         self.store = store
         self._journal = journal
@@ -60,12 +69,120 @@ class LocalAgentService:
         self._permissions = permissions
         self._sessions: dict[str, tuple[AgentSession, int]] = {}
         self._lock = asyncio.Lock()
-        self._scope_lock = asyncio.Lock()
+        self._scope_lock = project_registry.scope_lock if project_registry else asyncio.Lock()
         self._scope_reservations: dict[str, str | None] = {}
         self._jobs: dict[
             tuple[str, str], tuple[str, asyncio.Future[RunState], asyncio.Task[None]]
         ] = {}
         self._closing = False
+
+    @property
+    def workspaces(self) -> tuple[WorkspaceConfig, ...]:
+        return (
+            self._project_registry.snapshot.workspaces
+            if self._project_registry
+            else self._workspaces
+        )
+
+    async def _project_change_available(self, workspace_id: str | None) -> None:
+        before = None
+        while True:
+            sessions = await self.store.list_sessions(
+                limit=128, before=before, profile_id=self._agent.profile_id.value
+            )
+            for session in sessions:
+                if session.workspace_id is not None and session.workspace_id != workspace_id:
+                    continue
+                if session.session_id in self._scope_reservations or any(
+                    key[0] == session.session_id for key in self._jobs
+                ):
+                    raise RuntimeBusyError
+                head = await self._journal.load_head(SessionId(session.session_id))
+                if head.state is not None and not head.state.status.terminal:
+                    raise RuntimeBusyError
+            if len(sessions) < 128:
+                return
+            before = sessions[-1].session_id
+
+    async def add_project(self, root: Path) -> WorkspaceConfig:
+        registry = self._project_registry
+        if registry is None:
+            raise ValueError("Live projects are unavailable")
+        if not root.is_absolute():
+            raise ValueError("Project folder must be absolute")
+        WorkspaceConfig("project-validation", root)
+        for component in (root, *root.parents):
+            metadata = component.lstat()
+            if stat.S_ISLNK(metadata.st_mode) or (
+                getattr(metadata, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            ):
+                raise ValueError("Project path contains a link")
+        canonical = root.resolve(strict=True)
+        for path in registry.protected:
+            protected = path.resolve(strict=False)
+            if protected.is_relative_to(canonical) or canonical.is_relative_to(protected):
+                raise ValueError("Project contains service data")
+        async with self._scope_lock:
+            for existing in self.workspaces:
+                if existing.root.resolve(strict=True) == canonical:
+                    return existing
+            await self._project_change_available(None)
+            identifier = await self.store.workspace_id_for_root(
+                self._agent.profile_id.value, canonical
+            )
+            if identifier is None:
+                identifier = "folder-" + sha256(str(canonical).encode()).hexdigest()[:24]
+            workspace = WorkspaceConfig(identifier, canonical)
+            grants = (*self.workspaces, workspace)
+            snapshot = registry.prepare(grants)
+            await self._commit_project_snapshot(grants, snapshot)
+            return workspace
+
+    async def remove_project(self, workspace_id: str) -> None:
+        registry = self._project_registry
+        if registry is None:
+            raise ValueError("Live projects are unavailable")
+        async with self._scope_lock:
+            if workspace_id not in {item.workspace_id for item in self.workspaces}:
+                raise ValueError("Project is unavailable")
+            if workspace_id in self._fixed_project_ids:
+                raise ValueError("Project is required by Docker tools")
+            if registry.has_active_execution(workspace_id):
+                raise RuntimeBusyError
+            await self._project_change_available(workspace_id)
+            await self._project_change_available(None)
+            grants = tuple(item for item in self.workspaces if item.workspace_id != workspace_id)
+            snapshot = registry.prepare(grants)
+            retired = next(item for item in self.workspaces if item.workspace_id == workspace_id)
+            await self._commit_project_snapshot(
+                grants, snapshot, revoke_ids=(workspace_id,), retired=retired
+            )
+
+    async def _commit_project_snapshot(
+        self,
+        grants: tuple[WorkspaceConfig, ...],
+        snapshot: ProjectSnapshot,
+        *,
+        revoke_ids: tuple[str, ...] = (),
+        retired: WorkspaceConfig | None = None,
+    ) -> None:
+        assert self._project_registry is not None
+        operation = asyncio.create_task(
+            self.store.replace_workspace_grants(
+                self._agent.profile_id.value, grants, revoke_ids=revoke_ids, retired=retired
+            )
+        )
+        cancelled = False
+        while not operation.done():
+            try:
+                await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                cancelled = True
+        await operation
+        self._project_registry.publish(snapshot)
+        if cancelled:
+            raise asyncio.CancelledError
 
     def _now(self) -> str:
         return self._clock.now().isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -106,20 +223,21 @@ class LocalAgentService:
     async def create_session(
         self, *, title: str | None = None, workspace_id: str | None = None
     ) -> SessionRecord:
-        if workspace_id is not None and not any(
-            w.workspace_id == workspace_id for w in self.workspaces
-        ):
-            raise ValueError("Project is not authorized")
-        identifier = self._ids.session()
-        at = self._now()
-        record = SessionRecord(
-            identifier.value, self._agent.profile_id.value, title, at, at, workspace_id
-        )
-        handle = await self._agent.open_session(identifier)
-        try:
-            return await self.store.upsert_session(record)
-        finally:
-            await handle.close()
+        async with self._scope_lock:
+            if workspace_id is not None and not any(
+                w.workspace_id == workspace_id for w in self.workspaces
+            ):
+                raise ValueError("Project is not authorized")
+            identifier = self._ids.session()
+            at = self._now()
+            record = SessionRecord(
+                identifier.value, self._agent.profile_id.value, title, at, at, workspace_id
+            )
+            handle = await self._agent.open_session(identifier)
+            try:
+                return await self.store.upsert_session(record)
+            finally:
+                await handle.close()
 
     async def list_sessions(
         self,
@@ -174,6 +292,19 @@ class LocalAgentService:
         title: str | None = None,
         pinned: bool | None = None,
         workspace_id: str | None = None,
+    ) -> SessionRecord:
+        async with self._scope_lock:
+            return await self._update_session_locked(
+                session_id, title=title, pinned=pinned, workspace_id=workspace_id
+            )
+
+    async def _update_session_locked(
+        self,
+        session_id: str,
+        *,
+        title: str | None,
+        pinned: bool | None,
+        workspace_id: str | None,
     ) -> SessionRecord:
         record = await self._owned(session_id)
         if workspace_id is not None:
@@ -269,11 +400,11 @@ class LocalAgentService:
         record = await self._owned(session_id)
         if await self.store.is_archived(session_id, record.profile_id):
             raise JournalError(RunErrorCode.JOURNAL_CONFLICT)
-        if record.workspace_id is not None and not any(
-            workspace.workspace_id == record.workspace_id for workspace in self.workspaces
-        ):
-            raise ValueError("Session project is no longer authorized")
         async with self._scope_lock:
+            if record.workspace_id is not None and not any(
+                workspace.workspace_id == record.workspace_id for workspace in self.workspaces
+            ):
+                raise ValueError("Session project is no longer authorized")
             await self._check_checkout_available(record)
             self._scope_reservations[session_id] = record.workspace_id
         try:
@@ -446,7 +577,10 @@ class LocalAgentService:
             effect,
             lifetime,
         )
-        return await self._permissions.persist_remembered(rule)
+        saved = await self._persist_remembered_if_granted(rule)
+        if saved is None:
+            raise ValueError("Project is no longer authorized")
+        return saved
 
     async def decide_and_remember(
         self,
@@ -466,8 +600,19 @@ class LocalAgentService:
             lifetime,
         )
         state = await self.decide(session_id, run_id, tool_call_id, approved)
-        await self._permissions.persist_remembered(rule)
+        await self._persist_remembered_if_granted(rule)
         return state
+
+    async def _persist_remembered_if_granted(self, rule: PermissionRule) -> PermissionRule | None:
+        async with self._scope_lock:
+            registry = self._project_registry
+            if (
+                registry is not None
+                and registry.is_local_name(rule.target.tool_name)
+                and rule.target.workspace_id not in {item.workspace_id for item in self.workspaces}
+            ):
+                return None
+            return await self._permissions.persist_remembered(rule)
 
     async def _prepare_permission(
         self,

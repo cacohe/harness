@@ -248,7 +248,7 @@ def test_approval_resume_keeps_original_model_then_next_run_uses_new_model(
                 tool_calls=(
                     ModelToolCall(
                         "patch-call",
-                        "apply_patch",
+                        "project__apply_patch",
                         json.dumps(
                             {
                                 "path": "created.txt",

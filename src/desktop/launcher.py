@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -11,7 +12,7 @@ from src.service.auth import MemoryTokenStore
 from src.service.config import LocalServiceConfig
 from src.service.server import local_server
 
-DesktopLauncher = Callable[[str], Awaitable[None]]
+DesktopLauncher = Callable[[str, str], Awaitable[None]]
 
 
 class DesktopSettingsRequested(Exception):
@@ -80,7 +81,7 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
             raise RuntimeError("Install the desktop shell before launching") from None
         arguments = (package.resolve(),)
 
-    async def launch(url: str) -> None:
+    async def launch(url: str, native_secret: str = "") -> None:
         environment = {
             name: value for name, value in os.environ.items() if name.upper() in _WINDOW_ENV
         }
@@ -91,7 +92,8 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
             stdin=asyncio.subprocess.PIPE,
         )
         try:
-            await process.communicate(url.encode("ascii"))
+            envelope = url if not native_secret else f"{url}\n{native_secret}"
+            await process.communicate(envelope.encode("ascii"))
             # Only the Electron main process handles these native dialog actions.
             if process.returncode == 42:
                 raise DesktopSettingsRequested
@@ -115,7 +117,10 @@ def desktop_launcher(root: Path = Path(__file__).resolve().parents[2]) -> Deskto
 
 
 async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bool:
-    async with local_server(config, MemoryTokenStore(), desktop=True) as (server, authenticator):
+    native_secret = secrets.token_urlsafe(32)
+    async with local_server(
+        config, MemoryTokenStore(), desktop=True, native_control_secret=native_secret
+    ) as (server, authenticator):
 
         async def open_window() -> None:
             try:
@@ -125,7 +130,10 @@ async def run_desktop(config: LocalServiceConfig, launch: DesktopLauncher) -> bo
                 while True:
                     grant = sessions.issue_bootstrap()
                     try:
-                        await launch(f"{authenticator.desktop_origin}/desktop#bootstrap={grant}")
+                        await launch(
+                            f"{authenticator.desktop_origin}/desktop#bootstrap={grant}",
+                            native_secret,
+                        )
                         break
                     except _ReconnectRequested:
                         sessions.revoke_all()

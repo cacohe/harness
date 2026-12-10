@@ -6,13 +6,16 @@ import { App } from "./App";
 beforeEach(() => vi.stubGlobal("harnessDesktop", { openSettings: vi.fn(), reconnect: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows the live model and authorized directory and opens desktop settings", async () => {
+it("shows the live model and authorized directory and opens projects in place", async () => {
   history.replaceState(null, "", "/desktop");
   sessionStorage.setItem("harness.desktop-session", JSON.stringify({
     token: "test-token", expiresAt: "2099-12-01T12:00:00Z",
   }));
   const openSettings = vi.fn();
   vi.stubGlobal("harnessDesktop", { openSettings });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value() { this.open = true; },
+  });
   const fetcher = vi.fn<typeof fetch>(async (url) => Response.json(
     url === "/v1/context"
       ? { model: "openai/test", workspaces: [{ workspace_id: "project", root: "/src/project" }] }
@@ -22,8 +25,9 @@ it("shows the live model and authorized directory and opens desktop settings", a
   expect(await screen.findByText("openai/test")).toBeVisible();
   expect(screen.getByText("/src/project")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Project folders and advanced settings" }));
-  expect(openSettings).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+  expect(screen.getByRole("dialog", { name: "Projects" })).toBeVisible();
+  expect(openSettings).not.toHaveBeenCalled();
 });
 
 it("opens the shared model settings from the desktop workbench", async () => {

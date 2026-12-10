@@ -212,7 +212,7 @@ def test_control_store_migrates_version_two_to_permission_schema(tmp_path):
 
         await store.open()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (10,)
+            assert db.execute("PRAGMA user_version").fetchone() == (12,)
             assert db.execute(
                 "SELECT name FROM sqlite_master WHERE name = 'permission_rules'"
             ).fetchone() == ("permission_rules",)
@@ -256,7 +256,7 @@ def test_control_store_migrates_v3_command_rules_without_retaining_family_wide_a
         assert await store.list_rules("default", limit=10) == ()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (10,)
+            assert db.execute("PRAGMA user_version").fetchone() == (12,)
             columns = {row[1] for row in db.execute("PRAGMA table_info(permission_rules)")}
             assert "command_digest" in columns
             assert (
@@ -287,7 +287,7 @@ def test_control_store_migrates_v6_without_losing_run_bindings(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (10,)
+            assert db.execute("PRAGMA user_version").fetchone() == (12,)
             assert db.execute(
                 "SELECT model, credential_ref FROM run_model_bindings WHERE run_id='active-run'"
             ).fetchone() == ("openai/old", "env:OLD_KEY")
@@ -317,7 +317,7 @@ def test_control_store_keeps_v7_pending_credentials_unowned(tmp_path):
         await store.open()
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (10,)
+            assert db.execute("PRAGMA user_version").fetchone() == (12,)
             assert db.execute(
                 "SELECT credential_ref, owner_config_path, owner_profile_id "
                 "FROM pending_keyring_deletions"
@@ -371,6 +371,6 @@ def test_control_store_migrates_v8_audit_without_losing_history(tmp_path):
         }
         await store.close()
         with closing(sqlite3.connect(path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (10,)
+            assert db.execute("PRAGMA user_version").fetchone() == (12,)
 
     asyncio.run(scenario())

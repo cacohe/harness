@@ -38,6 +38,8 @@ async function desktopMain(writeText) {
       if (name === "node:fs") return { readFileSync: () => webContents.mainFrame.url };
       if (name === "./preferences.cjs") return { uiPreferences: () => ({ getAppearance: () => ({ mode: "system" }) }) };
       if (name === "./notification.cjs") return { notificationBody: () => null };
+      if (name === "./launch-request.cjs") return { parseLaunchRequest: (address) => ({ url: new URL(address), nativeSecret: "test-secret" }) };
+      if (name === "./project-control.cjs") return { createProjectControl: () => ({ chooseProject: async () => ({}), removeProject: async () => ({}) }) };
       throw new Error(`Unexpected require: ${name}`);
     },
     URL,

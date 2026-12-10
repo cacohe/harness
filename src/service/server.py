@@ -28,7 +28,11 @@ def _service_locks(config: LocalServiceConfig) -> Iterator[None]:
 
 @asynccontextmanager
 async def local_server(
-    config: LocalServiceConfig, tokens: TokenStore, *, desktop: bool = False
+    config: LocalServiceConfig,
+    tokens: TokenStore,
+    *,
+    desktop: bool = False,
+    native_control_secret: str | None = None,
 ) -> AsyncIterator[tuple[uvicorn.Server, LocalAuthenticator]]:
     import uvicorn
 
@@ -72,6 +76,7 @@ async def local_server(
                             if desktop
                             else None
                         ),
+                        native_control_secret=native_control_secret,
                     ),
                     host=config.host,
                     port=config.port,

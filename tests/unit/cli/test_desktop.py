@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -23,8 +24,10 @@ def test_desktop_bootstraps_real_service_and_stops_when_window_closes(tmp_path, 
             while not server.should_exit:
                 await asyncio.sleep(0.01)
 
-    async def launch(url):
+    async def launch(url, native_secret):
         parsed = urlsplit(url)
+        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", native_secret)
+        assert native_secret not in url
         origin = f"{parsed.scheme}://{parsed.netloc}"
         assert origin == "http://127.0.0.1:8765"
         assert parsed.path == "/desktop"
@@ -101,10 +104,10 @@ def test_real_child_receives_grant_on_stdin_without_provider_credentials(tmp_pat
     launch = _process_launcher(
         tmp_path,
         "import os, sys\n"
-        "assert sys.stdin.read() == 'local-grant'\n"
+        "assert sys.stdin.read() == 'local-grant\\nprivate-native-secret'\n"
         "assert 'OPENAI_API_KEY' not in os.environ\n",
     )
-    asyncio.run(launch("local-grant"))
+    asyncio.run(launch("local-grant", "private-native-secret"))
 
 
 def test_frozen_launcher_starts_installed_shell_without_source_argument(tmp_path, monkeypatch):
@@ -206,7 +209,7 @@ def test_desktop_service_listens_and_releases_port_after_launch_failure(tmp_path
     config_path.write_text(f'model = "test/model"\nport = {port}\n')
     config = load_service_config(config_path)
 
-    async def launch(url):
+    async def launch(url, native_secret):
         async with httpx.AsyncClient(trust_env=False) as client:
             response = await client.get(f"http://127.0.0.1:{port}/v1/health")
             assert response.json() == {"status": "ok"}
@@ -239,7 +242,7 @@ def test_reconnects_same_service_with_a_new_grant_and_retires_prior_session(tmp_
     reconnect = _process_launcher(tmp_path, "import sys\nsys.stdin.read()\nraise SystemExit(43)\n")
     sessions = []
 
-    async def launch(url):
+    async def launch(url, native_secret):
         origin = f"http://127.0.0.1:{port}"
         async with httpx.AsyncClient(base_url=origin, trust_env=False) as client:
             if sessions:
@@ -254,7 +257,7 @@ def test_reconnects_same_service_with_a_new_grant_and_retires_prior_session(tmp_
                 {"Origin": origin, "Authorization": "Bearer " + exchanged.json()["token"]}
             )
             if len(sessions) == 1:
-                await reconnect(url)
+                await reconnect(url, native_secret)
 
     assert asyncio.run(run_desktop(config, launch))
     assert len(sessions) == 2

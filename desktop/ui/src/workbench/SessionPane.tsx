@@ -10,7 +10,7 @@ function projectName(root: string) {
   return root.split(/[\\/]/).filter(Boolean).at(-1) || root;
 }
 
-export function SessionPane({ sessions, workspaces = [], activeRun }: { sessions: SessionController; workspaces?: WorkspaceView[]; activeRun?: RunView | null }) {
+export function SessionPane({ sessions, workspaces = [], activeRun, onAddProject }: { sessions: SessionController; workspaces?: WorkspaceView[]; activeRun?: RunView | null; onAddProject?: () => void }) {
   const [newProject, setNewProject] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -81,6 +81,7 @@ export function SessionPane({ sessions, workspaces = [], activeRun }: { sessions
       <button type="button" className="quiet-button" disabled={!project || sessions.creating || sessions.view === "archived"} onClick={() => { if (project) void sessions.createSession(project); }}>
         {sessions.creating ? "Creating…" : "+ New session"}
       </button>
+      <button type="button" className="sidebar-add-project" onClick={onAddProject}>Add project…</button>
     </div>
     <label className="sidebar-search-label" htmlFor="session-search">Search conversations</label>
     <input ref={searchRef} id="session-search" className="sidebar-search" type="search" value={sessions.query} onChange={(event) => sessions.setQuery(event.target.value)} placeholder="Search conversations" />

@@ -171,7 +171,7 @@ class SQLiteControlStore:
             (version,) = db.execute("PRAGMA user_version").fetchone()
             if version == 0:
                 db.executescript(_SCHEMA)
-            elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+            elif version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
                 raise ControlStoreError
             if version < 2:
                 db.executescript(_ARCHIVE_SCHEMA)
@@ -215,11 +215,17 @@ class SQLiteControlStore:
                 if "pinned" not in session_columns:
                     db.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
                 db.execute("PRAGMA user_version = 10")
+            if version < 11:
+                db.executescript(_WORKSPACE_HISTORY_SCHEMA)
+            if version < 12:
+                db.executescript(_WORKSPACE_OVERRIDE_SCHEMA)
             db.execute(f"SELECT {_SESSION_COLUMNS} FROM sessions LIMIT 0")
             db.execute(f"SELECT {_EVENT_COLUMNS} FROM events LIMIT 0")
             db.execute(f"SELECT {_RULE_COLUMNS} FROM permission_rules LIMIT 0")
             db.execute(f"SELECT {_AUDIT_COLUMNS} FROM permission_audit LIMIT 0")
             db.execute("SELECT profile_id, workspace_id, root FROM workspace_grants LIMIT 0")
+            db.execute("SELECT profile_id, workspace_id, root FROM workspace_grant_history LIMIT 0")
+            db.execute("SELECT profile_id FROM workspace_grant_overrides LIMIT 0")
             db.execute(
                 "SELECT run_id, model, api_base, credential_ref FROM run_model_bindings LIMIT 0"
             )
@@ -250,10 +256,45 @@ class SQLiteControlStore:
 
         return await self._run(read)
 
+    async def workspace_id_for_root(self, profile_id: str, root: Path) -> str | None:
+        ProfileId(profile_id)
+        canonical = str(root.resolve(strict=True))
+
+        def read(db: sqlite3.Connection) -> str | None:
+            row = db.execute(
+                "SELECT workspace_id FROM workspace_grant_history WHERE profile_id=? AND root=?",
+                (profile_id, canonical),
+            ).fetchone()
+            return None if row is None else str(row[0])
+
+        return await self._run(read)
+
+    async def has_workspace_grant_override(self, profile_id: str) -> bool:
+        ProfileId(profile_id)
+        return await self._run(
+            lambda db: (
+                db.execute(
+                    "SELECT 1 FROM workspace_grant_overrides WHERE profile_id=?", (profile_id,)
+                ).fetchone()
+                is not None
+            )
+        )
+
     async def replace_workspace_grants(
-        self, profile_id: str, grants: tuple[WorkspaceConfig, ...]
+        self,
+        profile_id: str,
+        grants: tuple[WorkspaceConfig, ...],
+        *,
+        revoke_ids: tuple[str, ...] = (),
+        retired: WorkspaceConfig | None = None,
     ) -> None:
         ProfileId(profile_id)
+        if type(revoke_ids) is not tuple:
+            raise ValueError("Invalid revoked projects")
+        for identifier in revoke_ids:
+            validate_approval_binding("workspace", identifier)
+        if retired is not None and type(retired) is not WorkspaceConfig:
+            raise ValueError("Invalid retired project")
         if type(grants) is not tuple or any(type(item) is not WorkspaceConfig for item in grants):
             raise ValueError("Invalid workspace grants")
         identifiers = [item.workspace_id for item in grants]
@@ -265,6 +306,41 @@ class SQLiteControlStore:
             raise ValueError("Duplicate workspace grant")
 
         def write(db: sqlite3.Connection) -> None:
+            db.execute(
+                "INSERT OR IGNORE INTO workspace_grant_overrides (profile_id) VALUES (?)",
+                (profile_id,),
+            )
+            if retired is not None:
+                db.execute(
+                    "INSERT INTO workspace_grant_history (profile_id, workspace_id, root) "
+                    "VALUES (?, ?, ?) ON CONFLICT(profile_id, root) DO NOTHING",
+                    (profile_id, retired.workspace_id, str(retired.root)),
+                )
+            existing = {
+                row[0]
+                for row in db.execute(
+                    "SELECT workspace_id FROM workspace_grants WHERE profile_id=?", (profile_id,)
+                )
+            }
+            for item, root in zip(grants, roots):
+                db.execute(
+                    "INSERT INTO workspace_grant_history (profile_id, workspace_id, root) "
+                    "VALUES (?, ?, ?) ON CONFLICT(profile_id, root) DO NOTHING",
+                    (profile_id, item.workspace_id, root),
+                )
+                row = db.execute(
+                    "SELECT workspace_id FROM workspace_grant_history WHERE profile_id=? AND root=?",
+                    (profile_id, root),
+                ).fetchone()
+                if row != (item.workspace_id,):
+                    raise ValueError("Project identity conflicts with retained grant")
+            removed = existing - set(identifiers) | set(revoke_ids)
+            for workspace_id in removed:
+                db.execute(
+                    "UPDATE permission_rules SET revoked_at=? WHERE profile_id=? "
+                    "AND workspace_id=? AND revoked_at IS NULL",
+                    (timestamp(), profile_id, workspace_id),
+                )
             db.execute("DELETE FROM workspace_grants WHERE profile_id=?", (profile_id,))
             db.executemany(
                 "INSERT INTO workspace_grants (profile_id, workspace_id, root) VALUES (?, ?, ?)",
@@ -972,6 +1048,30 @@ CREATE TABLE IF NOT EXISTS workspace_grants (
     UNIQUE(profile_id, root)
 );
 PRAGMA user_version = 5;
+COMMIT;
+"""
+
+_WORKSPACE_HISTORY_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS workspace_grant_history (
+    profile_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY(profile_id, root),
+    UNIQUE(profile_id, workspace_id)
+);
+INSERT OR IGNORE INTO workspace_grant_history (profile_id, workspace_id, root)
+SELECT profile_id, workspace_id, root FROM workspace_grants;
+PRAGMA user_version = 11;
+COMMIT;
+"""
+
+_WORKSPACE_OVERRIDE_SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS workspace_grant_overrides (
+    profile_id TEXT PRIMARY KEY
+);
+PRAGMA user_version = 12;
 COMMIT;
 """
 

@@ -12,6 +12,7 @@ import { Workbench } from "../workbench/Workbench";
 import { DesktopContext, type WorkspaceView } from "./DesktopContext";
 import { Appearance } from "./Appearance";
 import { ModelSettings } from "./ModelSettings";
+import { ProjectsPanel } from "./ProjectsPanel";
 import "./app.css";
 
 type AppState =
@@ -104,6 +105,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
   const controller = useSessions(client);
   const [contextVersion, setContextVersion] = useState(0);
   const [modelSettingsOpenRequest, setModelSettingsOpenRequest] = useState(0);
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [model, setModel] = useState("");
   const refreshContext = useCallback(() => setContextVersion((version) => version + 1), []);
@@ -117,7 +119,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
         <div className="shell__brand"><h1>Harness</h1></div>
         <DesktopContext client={client} refreshVersion={contextVersion} onWorkspaces={setWorkspaces} onModel={setModel} selectedWorkspaceId={selected?.workspace_id} />
         <div className="shell__actions">
-          <button type="button" aria-label="Project folders and advanced settings" title="Closes the workbench and restarts the local service" onClick={() => window.harnessDesktop?.openSettings()}>Projects</button>
+          <button type="button" onClick={() => setProjectsOpen(true)}>Projects</button>
           <ModelSettings client={client} onSaved={refreshContext} openRequest={modelSettingsOpenRequest} />
           <Appearance />
         </div>
@@ -130,6 +132,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
           selectedSessionId={controller.selectedSessionId}
           workspaces={workspaces}
           model={model}
+          onAddProject={() => setProjectsOpen(true)}
         />
       ) : <section className="instrument" aria-label="Local agent status">
         <span className="instrument__rail" aria-hidden="true" />
@@ -149,6 +152,7 @@ function AuthenticatedShell({ session, fetcher, onUnauthorized }: {
           {!controller.loading && !controller.error && selected ? <p>Opening {selected.title || selected.session_id}…</p> : null}
         </div>
       </section>}
+      {projectsOpen ? <ProjectsPanel open onClose={() => setProjectsOpen(false)} token={session.token} workspaces={workspaces} onChanged={refreshContext} onNewSession={(workspaceId) => void controller.createSession(workspaceId)} /> : null}
     </main>
   );
 }
