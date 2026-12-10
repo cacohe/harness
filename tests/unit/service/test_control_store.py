@@ -133,6 +133,7 @@ def test_control_store_migrates_existing_sessions_and_persists_archive(tmp_path)
         reopened = SQLiteControlStore(path)
         await reopened.open()
         assert await reopened.get_session("old") is None
+        assert await reopened.get_session("old", include_archived=True) == record
         assert await reopened.list_sessions(limit=1, archived=True) == (record,)
         assert await reopened.set_archived("old", "default", archived=False)
         assert await reopened.get_session("old") == record

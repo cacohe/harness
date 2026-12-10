@@ -110,10 +110,12 @@ export function SessionPane({ sessions, workspaces = [], activeRun, onAddProject
           </button>}
           <details className="sidebar-session__menu"><summary aria-label={`Actions for ${session.title || "New conversation"}`}>⋯</summary><div className="sidebar-session__actions">
             {session.workspace_id && availableIds.has(session.workspace_id) && sessions.view === "active" ? <button type="button" onClick={() => void sessions.createSession(session.workspace_id || undefined)}>New in this project</button> : null}
-            <button type="button" onClick={() => { setEditTitle(session.title || ""); setEditing(session.session_id); }}>Rename</button>
-            <button type="button" onClick={() => void sessions.pinSession(session.session_id, !session.pinned)}>{session.pinned ? "Unpin" : "Pin"}</button>
+            {sessions.view === "active" && !session.archived ? <>
+              <button type="button" onClick={() => { setEditTitle(session.title || ""); setEditing(session.session_id); }}>Rename</button>
+              <button type="button" onClick={() => void sessions.pinSession(session.session_id, !session.pinned)}>{session.pinned ? "Unpin" : "Pin"}</button>
+            </> : null}
             {session.workspace_id === null && sessions.view === "active" ? workspaces.map((workspace) => <button key={workspace.workspace_id} type="button" onClick={() => void sessions.assignProject(session.session_id, workspace.workspace_id)}>Move to {projectName(workspace.root)}</button>) : null}
-            {sessions.view === "archived" ? <button type="button" onClick={() => void sessions.restoreSession(session.session_id)}>Restore</button> : <button type="button" onClick={() => void sessions.archiveSession(session.session_id)}>Archive</button>}
+            {session.archived ? <button type="button" onClick={() => void sessions.restoreSession(session.session_id)}>Restore</button> : <button type="button" onClick={() => void sessions.archiveSession(session.session_id)}>Archive</button>}
           </div></details>
         </li>;
       })}</ul>}

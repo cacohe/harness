@@ -35,3 +35,20 @@ it("groups projects and exposes management actions", () => {
   fireEvent.click(screen.getAllByRole("button", { name: "Archive" })[0]);
   expect(sessions.archiveSession).toHaveBeenCalledWith("one");
 });
+
+it("offers only restore for archived conversation management", () => {
+  const sessions = controller();
+  sessions.view = "archived";
+  sessions.sessions = sessions.sessions.map((session) => ({ ...session, archived: true }));
+  render(<SessionPane sessions={sessions} workspaces={[{ workspace_id: "project", root: "/code/harness" }]} />);
+
+  const summary = screen.getByLabelText("Actions for Fix parser");
+  fireEvent.click(summary);
+  const menu = summary.closest("details");
+  expect(menu).not.toBeNull();
+  const actions = within(menu!);
+
+  expect(actions.getByRole("button", { name: "Restore" })).toBeVisible();
+  expect(actions.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument();
+  expect(actions.queryByRole("button", { name: "Unpin" })).not.toBeInTheDocument();
+});

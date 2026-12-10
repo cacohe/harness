@@ -59,7 +59,8 @@ describe("useSessions", () => {
       }
       throw new Error(`unexpected URL ${path}`);
     });
-    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
     await waitFor(() => expect(result.current.sessions).toHaveLength(2));
     act(() => result.current.setSort("title"));
     await waitFor(() => expect(result.current.sort).toBe("title"));
@@ -93,16 +94,22 @@ describe("useSessions", () => {
   it("searches the server and keeps archive and rename actions durable", async () => {
     const first = sessionsPayload.sessions[0];
     let second = sessionsPayload.sessions[1];
+    let secondArchived = false;
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
       const path = String(url);
       if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
       if (path.startsWith("/v1/sessions?") && path.includes("q=needle")) return json({ sessions: [first] });
-      if (path.startsWith("/v1/sessions?")) return json({ sessions: [second, first] });
+      if (path.startsWith("/v1/sessions?")) {
+        return json({ sessions: secondArchived ? [first] : [second, first] });
+      }
       if (path === "/v1/sessions/session-b" && init?.method === "PATCH") {
         second = { ...second, title: "Renamed" };
         return json(second);
       }
-      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") return new Response(null, { status: 204 });
+      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") {
+        secondArchived = true;
+        return new Response(null, { status: 204 });
+      }
       if (path.endsWith("/run")) return json(null);
       throw new Error(`unexpected URL ${path}`);
     });
@@ -118,7 +125,7 @@ describe("useSessions", () => {
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=needle"))).toBe(true));
   });
 
-  it("keeps selected metadata during search and selects an archived record on view change", async () => {
+  it("keeps selected metadata during search and clears selection on view change", async () => {
     const active = sessionsPayload.sessions[0];
     const archived = sessionsPayload.sessions[1];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
@@ -137,8 +144,288 @@ describe("useSessions", () => {
     await waitFor(() => expect(result.current.sessions).toHaveLength(0));
     expect(result.current.selectedSession?.session_id).toBe("session-a");
     act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.sessions[0]?.session_id).toBe("session-b"));
+    expect(result.current.selectedSessionId).toBeNull();
+    expect(result.current.selectedSession).toBeNull();
+    expect(localStorage.getItem(SELECTED_SESSION_KEY)).toBeNull();
+
+    act(() => result.current.selectSession("session-b"));
     await waitFor(() => expect(result.current.selectedSession?.session_id).toBe("session-b"));
     expect(result.current.selectedSession?.archived).toBe(true);
+  });
+
+  it("clears the prior page while a different session view is loading", async () => {
+    const active = Array.from({ length: 128 }, (_, index) => ({
+      ...sessionsPayload.sessions[0],
+      session_id: `active-${index}`,
+    }));
+    let resolveArchived: ((response: Response) => void) | undefined;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.includes("archived=true")) {
+        return await new Promise<Response>((resolve) => { resolveArchived = resolve; });
+      }
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: active });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(128));
+    expect(result.current.hasMore).toBe(true);
+
+    act(() => result.current.setView("archived"));
+
+    expect(result.current.sessions).toEqual([]);
+    expect(result.current.hasMore).toBe(false);
+    await waitFor(() => expect(resolveArchived).toBeTypeOf("function"));
+    expect(result.current.sessions).toEqual([]);
+    expect(result.current.hasMore).toBe(false);
+    act(() => resolveArchived?.(json({ sessions: [sessionsPayload.sessions[1]] })));
+    await waitFor(() => expect(result.current.sessions[0]?.session_id).toBe("session-b"));
+  });
+
+  it("does not apply a late archive result to the archived view", async () => {
+    const archived = { ...sessionsPayload.sessions[0], session_id: "already-archived" };
+    let archiveFinished = false;
+    let archivedFetches = 0;
+    let finishArchive: (() => void) | undefined;
+    let archiveRequest: Promise<void> | undefined;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") {
+        return await new Promise<Response>((resolve) => {
+          finishArchive = () => {
+            archiveFinished = true;
+            resolve(new Response(null, { status: 204 }));
+          };
+        });
+      }
+      if (path.includes("archived=true")) {
+        archivedFetches += 1;
+        if (archivedFetches === 1) return await new Promise<Response>(() => undefined);
+        return json({ sessions: archiveFinished ? [archived, sessionsPayload.sessions[1]] : [archived] });
+      }
+      if (path.startsWith("/v1/sessions?")) return json(sessionsPayload);
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.selectedSessionId).toBe("session-b"));
+
+    act(() => { archiveRequest = result.current.archiveSession("session-b"); });
+    await waitFor(() => expect(finishArchive).toBeTypeOf("function"));
+    act(() => result.current.setView("archived"));
+    await waitFor(() => expect(archivedFetches).toBe(1));
+    expect(result.current.sessions).toEqual([]);
+    await act(async () => {
+      finishArchive?.();
+      await archiveRequest;
+    });
+    await waitFor(() => expect(result.current.sessions.map((session) => session.session_id)).toEqual([
+      "already-archived",
+      "session-b",
+    ]));
+    expect(result.current.sessions.every((session) => session.archived)).toBe(true);
+    expect(result.current.view).toBe("archived");
+    expect(result.current.selectedSessionId).toBeNull();
+
+    act(() => result.current.selectSession("session-b"));
+    await waitFor(() => expect(result.current.selectedSessionId).toBe("session-b"));
+    const beforeSearch = result.current.sessions;
+    act(() => result.current.setQuery("B"));
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=B"))).toBe(true));
+    await waitFor(() => expect(result.current.sessions).not.toBe(beforeSearch));
+    expect(result.current.selectedSessionId).toBe("session-b");
+  });
+
+  it("preserves loaded active pages after archiving a conversation", async () => {
+    const active = Array.from({ length: 130 }, (_, index) => ({
+      ...sessionsPayload.sessions[0],
+      session_id: `active-${index}`,
+    }));
+    let archivedId: string | null = null;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      const parsed = new URL(path, "http://local");
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions/active-0/archive" && init?.method === "POST") {
+        archivedId = "active-0";
+        return new Response(null, { status: 204 });
+      }
+      if (path.startsWith("/v1/sessions?")) {
+        const visible = active.filter((session) => session.session_id !== archivedId);
+        return json({ sessions: parsed.searchParams.has("before") ? visible.slice(128) : visible.slice(0, 128) });
+      }
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(128));
+    await act(() => result.current.loadMore());
+    expect(result.current.sessions).toHaveLength(130);
+
+    await act(() => result.current.archiveSession("active-0"));
+
+    expect(result.current.sessions).toHaveLength(129);
+    expect(result.current.sessions.some((session) => session.session_id === "active-129")).toBe(true);
+    expect(result.current.sessions.some((session) => session.session_id === "active-0")).toBe(false);
+  });
+
+  it("accepts a later active response when another client restores a locally archived session", async () => {
+    let archived = false;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions/session-b/archive" && init?.method === "POST") {
+        archived = true;
+        return new Response(null, { status: 204 });
+      }
+      if (path.startsWith("/v1/sessions?")) {
+        return json({ sessions: archived ? [sessionsPayload.sessions[0]] : sessionsPayload.sessions });
+      }
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+
+    await act(() => result.current.archiveSession("session-b"));
+    expect(result.current.sessions.map((session) => session.session_id)).toEqual(["session-a"]);
+
+    archived = false;
+    act(() => result.current.setQuery("restored-elsewhere"));
+
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=restored-elsewhere"))).toBe(true));
+    await waitFor(() => expect(result.current.sessions.map((session) => session.session_id)).toEqual([
+      "session-a",
+      "session-b",
+    ]));
+  });
+
+  it("isolates a restored session when returning to the active view", async () => {
+    const archived = sessionsPayload.sessions.map((session) => ({ ...session }));
+    const run = {
+      run_id: "run-b",
+      session_id: "session-b",
+      submission_id: "submission-b",
+      status: "completed" as const,
+      terminal: true,
+      journal_version: 1,
+      journal_sequence: 1,
+      pending_tool_call_id: null,
+      tool_calls: [],
+      final_text: "Done",
+      final_artifacts: [],
+      truncated: false,
+      failure: null,
+    };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions/session-b/restore" && init?.method === "POST") {
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/v1/sessions/session-b/run") return json(run);
+      if (path.includes("archived=true")) return json({ sessions: archived });
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+    act(() => result.current.selectSession("session-b"));
+    await waitFor(() => expect(result.current.currentRun?.run_id).toBe("run-b"));
+    act(() => result.current.setQuery("needle"));
+    await waitFor(() => expect(result.current.query).toBe("needle"));
+
+    await act(() => result.current.restoreSession("session-b"));
+
+    expect(result.current.view).toBe("active");
+    expect(result.current.sessions).toEqual([{ ...sessionsPayload.sessions[1], archived: false }]);
+    expect(result.current.selectedSessionId).toBe("session-b");
+    expect(result.current.hasMore).toBe(false);
+    expect(result.current.query).toBe("needle");
+    expect(result.current.currentRun?.run_id).toBe("run-b");
+  });
+
+  it("isolates a newly created session when leaving the archived view", async () => {
+    const created = { ...sessionsPayload.sessions[0], session_id: "session-new" };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions" && init?.method === "POST") return json(created);
+      if (path.includes("archived=true")) return json(sessionsPayload);
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const client = new ApiClient(credential, fetcher);
+    const { result } = renderHook(() => useSessions(client));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+
+    await act(() => result.current.createSession("project"));
+
+    expect(result.current.view).toBe("active");
+    expect(result.current.sessions).toEqual([{ ...created, archived: false }]);
+    expect(result.current.selectedSessionId).toBe("session-new");
+  });
+
+  it("isolates an unseen notification session when leaving the archived view", async () => {
+    const unseen = { ...sessionsPayload.sessions[0], session_id: "session-unseen" };
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path === "/v1/sessions/session-unseen") return json(unseen);
+      if (path.includes("archived=true")) return json(sessionsPayload);
+      if (path.startsWith("/v1/sessions?")) return json({ sessions: [] });
+      if (path.endsWith("/run")) return json(null);
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+
+    act(() => result.current.selectSession("session-unseen"));
+    await waitFor(() => expect(result.current.selectedSessionId).toBe("session-unseen"));
+
+    expect(result.current.view).toBe("active");
+    expect(result.current.sessions).toEqual([{ ...unseen, archived: false }]);
+  });
+
+  it("keeps the session list usable when the selected run cannot be loaded", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.startsWith("/v1/sessions?")) {
+        return json({ sessions: [sessionsPayload.sessions[0]] });
+      }
+      if (path === "/v1/sessions/session-a/run") {
+        return new Response(
+          JSON.stringify({ error: { code: "not_found", message: "Session not found" } }),
+          { status: 404 },
+        );
+      }
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+
+    await waitFor(() => expect(result.current.mutationError).toMatch(/could not be loaded/i));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.sessions).toHaveLength(1);
+    expect(result.current.selectedSessionId).toBe("session-a");
   });
   it("creates and selects the first session explicitly", async () => {
     const created = {

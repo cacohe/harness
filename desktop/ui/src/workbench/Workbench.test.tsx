@@ -113,6 +113,37 @@ describe("Workbench", () => {
     await screen.findByText("assistant response");
   });
 
+  it("keeps archived conversation details read-only", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) =>
+      String(url).includes("/timeline")
+        ? Response.json({ interactions: [], next_before_sequence: null })
+        : Response.json(null));
+    const archived = {
+      session_id: "archived-session",
+      profile_id: "default",
+      title: "Archived work",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T01:00:00Z",
+      archived: true,
+      workspace_id: "project",
+      pinned: false,
+    };
+    const sessions: SessionController = {
+      ...controllerDefaults,
+      view: "archived",
+      sessions: [archived],
+      selectedSessionId: archived.session_id,
+      selectedSession: archived,
+    };
+
+    render(<Workbench workspaces={[{ workspace_id: "project", root: "/workspace/project" }]} client={new ApiClient(credential, fetcher)} sessions={sessions} selectedSessionId={archived.session_id} />);
+
+    expect(screen.getByRole("button", { name: "Activity" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Rename conversation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Changes" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toBeDisabled();
+  });
+
   it("starts with details closed and restores focus to its toggle after Escape", async () => {
     const fetcher = vi.fn<typeof fetch>(async (url) =>
       String(url).includes("/timeline")

@@ -179,12 +179,12 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspa
               <span className="panel-icon panel-icon--sessions" aria-hidden="true" />
             </button>
             <span className="workbench__toolbar-divider" aria-hidden="true" />
-            <div className="workbench__title"><small>{selected?.workspace_id ? workspaces?.find((item) => item.workspace_id === selected.workspace_id)?.root.split(/[\\/]/).filter(Boolean).at(-1) || "Unavailable project" : "Unassigned"}</small>{renaming ? <form onSubmit={(event) => { event.preventDefault(); setRenaming(false); if (newTitle.trim()) void sessions.renameSession(selectedSessionId, newTitle.trim()); }}><input autoFocus aria-label="Conversation title" value={newTitle} maxLength={256} onChange={(event) => setNewTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); }} /></form> : <h2 title={selected?.title ?? "New conversation"}>{selected?.title || "New conversation"}</h2>}</div>
-            {selected && !renaming ? <button type="button" className="panel-toggle" aria-label="Rename conversation" onClick={() => { setNewTitle(selected.title || ""); setRenaming(true); }}>✎</button> : null}
+            <div className="workbench__title"><small>{selected?.workspace_id ? workspaces?.find((item) => item.workspace_id === selected.workspace_id)?.root.split(/[\\/]/).filter(Boolean).at(-1) || "Unavailable project" : "Unassigned"}</small>{renaming && !selected?.archived ? <form onSubmit={(event) => { event.preventDefault(); setRenaming(false); if (newTitle.trim()) void sessions.renameSession(selectedSessionId, newTitle.trim()); }}><input autoFocus aria-label="Conversation title" value={newTitle} maxLength={256} onChange={(event) => setNewTitle(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setRenaming(false); }} /></form> : <h2 title={selected?.title ?? "New conversation"}>{selected?.title || "New conversation"}</h2>}</div>
+            {selected && !selected.archived && !renaming ? <button type="button" className="panel-toggle" aria-label="Rename conversation" onClick={() => { setNewTitle(selected.title || ""); setRenaming(true); }}>✎</button> : null}
           </div>
           <div className="workbench__toolbar-end">
             <button type="button" className="workbench__changes-button" aria-pressed={!contextCollapsed && contextTab === "run"} onClick={() => { setContextTab("run"); savePanel("context", false); setContextCollapsed(false); }}>Activity</button>
-            {selected?.workspace_id && <button type="button" className="workbench__changes-button" onClick={showChanges}>Changes</button>}
+            {selected?.workspace_id && !selected.archived && <button type="button" className="workbench__changes-button" onClick={showChanges}>Changes</button>}
             <span className={`workbench__status workbench__status--${status}`}><span aria-hidden="true" />{runLabels[status] ?? "Ready"}</span>
             <button ref={contextToggle} type="button" className="panel-toggle" onClick={toggleContext} aria-label={contextCollapsed ? "Show run context" : "Collapse run context"} aria-controls="run-context-panel" aria-expanded={!contextCollapsed} title={contextCollapsed ? "Show run context" : "Collapse run context"}>
               <span className="panel-icon panel-icon--context" aria-hidden="true" />
@@ -205,7 +205,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspa
         />
       </div>
       {!contextCollapsed && <button type="button" tabIndex={-1} aria-label="Close run context panel" className="workbench__scrim workbench__scrim--context" onClick={toggleContext} />}
-      {!contextCollapsed ? contextTab === "changes" && selected?.workspace_id
+      {!contextCollapsed ? contextTab === "changes" && selected?.workspace_id && !selected.archived
         ? <ProjectChangesPane client={client} sessionId={selectedSessionId} refreshKey={currentRun.run?.terminal ? currentRun.run.journal_version : 0} />
         : <RunContextPane run={currentRun.run} currentRun={currentRun} /> : null}
     </div>
