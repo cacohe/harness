@@ -193,6 +193,12 @@ class LocalAgentService:
             raise UnknownSessionError
         return session
 
+    async def _readable(self, session_id: str) -> SessionRecord:
+        session = await self.store.get_session(session_id, include_archived=True)
+        if session is None or session.profile_id != self._agent.profile_id.value:
+            raise UnknownSessionError
+        return session
+
     @asynccontextmanager
     async def _handle(self, record: SessionRecord) -> AsyncIterator[AgentSession]:
         key = record.session_id
@@ -338,7 +344,7 @@ class LocalAgentService:
     async def read_timeline(
         self, session_id: str, *, before_sequence: int | None, limit: int
     ) -> ConversationPage:
-        await self._owned(session_id)
+        await self._readable(session_id)
         return await self._reader.read_page(SessionId(session_id), before_sequence, limit)
 
     def _project_root(self, record: SessionRecord):
@@ -509,13 +515,22 @@ class LocalAgentService:
             raise UnknownSessionError
         return state
 
+    async def find_readable_run(self, session_id: str, run_id: str, submission_id: str) -> RunState:
+        await self._readable(session_id)
+        state = await self._journal.find_run_state(
+            SessionId(session_id), RunId(run_id), SubmissionId(submission_id)
+        )
+        if state is None or state.profile_id != self._agent.profile_id:
+            raise UnknownSessionError
+        return state
+
     def submitting(self, session_id: str, submission_id: str) -> bool:
         return (session_id, submission_id) in self._jobs
 
     async def artifact_ref(
         self, session_id: str, run_id: str, submission_id: str, artifact_id: str
     ) -> ArtifactRef:
-        state = await self.find_run(session_id, run_id, submission_id)
+        state = await self.find_readable_run(session_id, run_id, submission_id)
         facts = await self._ownership.load_artifact_attachments(state.session_id, state.run_id)
         for fact in facts:
             if fact.artifact.artifact_id == artifact_id:
@@ -541,7 +556,12 @@ class LocalAgentService:
         return self._repository.open(ref.artifact_id)
 
     async def current_run(self, session_id: str) -> RunState | None:
-        record = await self._owned(session_id)
+        record = await self._readable(session_id)
+        if await self.store.is_archived(session_id, record.profile_id):
+            state = (await self._journal.load_head(SessionId(session_id))).state
+            if state is not None and state.profile_id != self._agent.profile_id:
+                raise UnknownSessionError
+            return state
         async with self._handle(record):
             return (await self._journal.load_head(SessionId(session_id))).state
 

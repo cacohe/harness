@@ -433,15 +433,22 @@ class SQLiteControlStore:
 
         return await self._run(write)
 
-    async def get_session(self, session_id: str) -> SessionRecord | None:
+    async def get_session(
+        self, session_id: str, *, include_archived: bool = False
+    ) -> SessionRecord | None:
         SessionId(session_id)
+        if type(include_archived) is not bool:
+            raise ValueError("Invalid archived session lookup")
 
         def read(db: sqlite3.Connection) -> SessionRecord | None:
-            row = db.execute(
-                f"""SELECT {_SESSION_COLUMNS} FROM sessions WHERE session_id = ?
+            archive_filter = ""
+            if not include_archived:
+                archive_filter = """
                 AND NOT EXISTS (
                     SELECT 1 FROM archived_sessions WHERE archived_sessions.session_id = sessions.session_id
-                )""",
+                )"""
+            row = db.execute(
+                f"SELECT {_SESSION_COLUMNS} FROM sessions WHERE session_id = ?{archive_filter}",
                 (session_id,),
             ).fetchone()
             return None if row is None else _session_record(row)

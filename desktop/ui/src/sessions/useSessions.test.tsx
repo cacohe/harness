@@ -118,7 +118,7 @@ describe("useSessions", () => {
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes("q=needle"))).toBe(true));
   });
 
-  it("keeps selected metadata during search and selects an archived record on view change", async () => {
+  it("keeps selected metadata during search and clears selection on view change", async () => {
     const active = sessionsPayload.sessions[0];
     const archived = sessionsPayload.sessions[1];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
@@ -137,8 +137,38 @@ describe("useSessions", () => {
     await waitFor(() => expect(result.current.sessions).toHaveLength(0));
     expect(result.current.selectedSession?.session_id).toBe("session-a");
     act(() => result.current.setView("archived"));
+    await waitFor(() => expect(result.current.sessions[0]?.session_id).toBe("session-b"));
+    expect(result.current.selectedSessionId).toBeNull();
+    expect(result.current.selectedSession).toBeNull();
+    expect(localStorage.getItem(SELECTED_SESSION_KEY)).toBeNull();
+
+    act(() => result.current.selectSession("session-b"));
     await waitFor(() => expect(result.current.selectedSession?.session_id).toBe("session-b"));
     expect(result.current.selectedSession?.archived).toBe(true);
+  });
+
+  it("keeps the session list usable when the selected run cannot be loaded", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith("/v1/tasks?")) return json({ tasks: [], next_cursor: null });
+      if (path.startsWith("/v1/sessions?")) {
+        return json({ sessions: [sessionsPayload.sessions[0]] });
+      }
+      if (path === "/v1/sessions/session-a/run") {
+        return new Response(
+          JSON.stringify({ error: { code: "not_found", message: "Session not found" } }),
+          { status: 404 },
+        );
+      }
+      throw new Error(`unexpected URL ${path}`);
+    });
+    const { result } = renderHook(() => useSessions(new ApiClient(credential, fetcher)));
+
+    await waitFor(() => expect(result.current.mutationError).toMatch(/could not be loaded/i));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.sessions).toHaveLength(1);
+    expect(result.current.selectedSessionId).toBe("session-a");
   });
   it("creates and selects the first session explicitly", async () => {
     const created = {

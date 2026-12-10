@@ -434,8 +434,27 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                     ).status_code == 400
                 archived = await client.post(f"/v1/sessions/{session}/archive")
                 assert archived.status_code == 204
+                archived_run = await client.get(f"/v1/sessions/{session}/run")
+                assert archived_run.status_code == 200
+                assert archived_run.json()["run_id"] == run
+                archived_timeline = await client.get(
+                    f"/v1/sessions/{session}/timeline", params={"limit": 1}
+                )
+                assert archived_timeline.status_code == 200
+                assert [item["kind"] for item in archived_timeline.json()["interactions"]] == [
+                    "assistant_message"
+                ]
+                artifact_id = finished.json()["final_artifacts"][0]["artifact_id"]
+                archived_artifact = await client.get(
+                    f"/v1/artifacts/{artifact_id}", params={**params, "run_id": run}
+                )
+                assert archived_artifact.status_code == 200
+                assert archived_artifact.json()["size_bytes"] == 70_000
                 assert (
-                    await client.get(f"/v1/sessions/{session}/timeline", params={"limit": 1})
+                    await client.post(
+                        f"/v1/sessions/{session}/messages",
+                        json={"message": "must stay archived", "submission_id": "archived"},
+                    )
                 ).status_code == 404
                 assert (await client.post(f"/v1/sessions/{session}/restore")).status_code == 204
                 assert (
@@ -477,7 +496,6 @@ def test_service_routes_require_local_auth_and_replay_submission(tmp_path):
                 assert first_page["tasks"] + second_page["tasks"] == recent.json()["tasks"]
                 assert second_page["next_cursor"] is None
                 assert (await client.get("/v1/tasks", params={"limit": 129})).status_code == 400
-                artifact_id = finished.json()["final_artifacts"][0]["artifact_id"]
                 artifact = await client.get(
                     f"/v1/artifacts/{artifact_id}", params={**params, "run_id": run}
                 )
