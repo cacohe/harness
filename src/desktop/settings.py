@@ -207,18 +207,19 @@ def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> 
     path = config.paths.control_db
     if not path.exists():
         return default
+    override = _legacy_grant_override(config)
     with closing(sqlite3.connect(path)) as db:
         db.execute("BEGIN")
         if not db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_settings'"
         ).fetchone():
-            return default
+            return _apply_legacy_override(default, override)
         row = db.execute(
             "SELECT model, api_base, credential, workspaces FROM desktop_settings WHERE profile_id=?",
             (config.profile_id,),
         ).fetchone()
         if row is None:
-            return default
+            return _apply_legacy_override(default, override)
         model, endpoint, credential, roots = row
         notices = []
         key = None
@@ -234,7 +235,7 @@ def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> 
                     "Cannot retrieve the stored API key. Unlock the credential store or enter a replacement."
                 )
         folders = []
-        for identifier, root in json.loads(roots):
+        for identifier, root in override if override is not None else json.loads(roots):
             try:
                 workspace = WorkspaceConfig(identifier, Path(root))
                 _validate_folder(workspace)
@@ -249,6 +250,54 @@ def load_settings(config: LocalServiceConfig, *, vault: Vault | None = None) -> 
         if notices:
             raise SettingsRepairNeeded(candidate, " ".join(dict.fromkeys(notices)))
         return candidate
+
+
+def _apply_legacy_override(
+    settings: DesktopSettings, rows: tuple[tuple[str, str], ...] | None
+) -> DesktopSettings:
+    if rows is None:
+        return settings
+    folders = []
+    notices = []
+    for identifier, root in rows:
+        try:
+            workspace = WorkspaceConfig(identifier, Path(root))
+            _validate_folder(workspace)
+            folders.append(workspace)
+        except (OSError, ValueError):
+            notices.append(
+                "A saved folder is unavailable. Review the authorized folders before saving."
+            )
+    candidate = replace(settings, workspaces=tuple(folders))
+    if notices:
+        raise SettingsRepairNeeded(candidate, " ".join(dict.fromkeys(notices)))
+    return candidate
+
+
+def _legacy_grant_override(config: LocalServiceConfig) -> tuple[tuple[str, str], ...] | None:
+    path = config.paths.control_db
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path)) as db:
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_grant_overrides'"
+            ).fetchone()
+            is None
+        ):
+            return None
+        if (
+            db.execute(
+                "SELECT 1 FROM workspace_grant_overrides WHERE profile_id=?", (config.profile_id,)
+            ).fetchone()
+            is None
+        ):
+            return None
+        rows = db.execute(
+            "SELECT workspace_id, root FROM workspace_grants WHERE profile_id=? ORDER BY workspace_id",
+            (config.profile_id,),
+        ).fetchall()
+    return tuple((identifier, root) for identifier, root in rows)
 
 
 def save_settings(
@@ -337,6 +386,17 @@ def save_settings(
     try:
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            override = (
+                db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_grant_overrides'"
+                ).fetchone()
+                is not None
+                and db.execute(
+                    "SELECT 1 FROM workspace_grant_overrides WHERE profile_id=?",
+                    (config.profile_id,),
+                ).fetchone()
+                is not None
+            )
             db.execute("""CREATE TABLE IF NOT EXISTS desktop_settings (
                 profile_id TEXT PRIMARY KEY, model TEXT NOT NULL, api_base TEXT,
                 credential TEXT, workspaces TEXT NOT NULL)""")
@@ -355,6 +415,40 @@ def save_settings(
                 (profile_id, model, api_base, credential, workspaces) VALUES (?,?,?,?,?)""",
                 (config.profile_id, settings.model, settings.api_base, credential, roots),
             )
+            if override:
+                from src.service.control_store import timestamp
+
+                old_ids = {
+                    row[0]
+                    for row in db.execute(
+                        "SELECT workspace_id FROM workspace_grants WHERE profile_id=?",
+                        (config.profile_id,),
+                    )
+                }
+                new_ids = {w.workspace_id for w in settings.workspaces}
+                for workspace in settings.workspaces:
+                    db.execute(
+                        "INSERT INTO workspace_grant_history (profile_id, workspace_id, root) "
+                        "VALUES (?, ?, ?) ON CONFLICT(profile_id, root) DO NOTHING",
+                        (config.profile_id, workspace.workspace_id, str(workspace.root)),
+                    )
+                    retained = db.execute(
+                        "SELECT workspace_id FROM workspace_grant_history WHERE profile_id=? AND root=?",
+                        (config.profile_id, str(workspace.root)),
+                    ).fetchone()
+                    if retained != (workspace.workspace_id,):
+                        raise ValueError("Project identity conflicts with retained grant")
+                db.execute("DELETE FROM workspace_grants WHERE profile_id=?", (config.profile_id,))
+                db.executemany(
+                    "INSERT INTO workspace_grants (profile_id, workspace_id, root) VALUES (?, ?, ?)",
+                    ((config.profile_id, w.workspace_id, str(w.root)) for w in settings.workspaces),
+                )
+                for identifier in old_ids - new_ids:
+                    db.execute(
+                        "UPDATE permission_rules SET revoked_at=? WHERE profile_id=? "
+                        "AND workspace_id=? AND revoked_at IS NULL",
+                        (timestamp(), config.profile_id, identifier),
+                    )
     except Exception:
         if account and vault:
             with suppress(Exception):

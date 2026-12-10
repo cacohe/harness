@@ -1,17 +1,19 @@
 import asyncio
 import json
+from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from src.application.runtime import RuntimeBusyError
-from src.core.context.model import ModelResponse
+from src.core.context.model import ModelResponse, ModelToolCall
 from src.core.execution.commands import ToolCallRequest
 from src.core.ids import RunId, SessionId
 from src.core.tools.contracts import ToolApproval, ToolRequest, ToolResultStatus
 from src.core.tools.policy import PolicyEffect
 from src.service.composition import ServiceDependencies, create_local_service
 from src.service.config import LocalServiceConfig, ServicePaths, WorkspaceConfig
-from src.service.control_store import SQLiteControlStore
+from src.service.control_store import ControlStoreError, SQLiteControlStore
 from src.service.permissions import (
     OperationClass,
     PermissionAudit,
@@ -19,6 +21,7 @@ from src.service.permissions import (
     PermissionRule,
     PolicyTarget,
 )
+from src.service.project_registry import ProjectToolGateway
 
 
 def test_live_add_persists_and_exposes_stable_project_tools(tmp_path):
@@ -282,6 +285,366 @@ def test_remove_blocks_active_run_and_regrant_recovers_original_id(tmp_path):
             assert await service.store.list_rules("default", limit=10) == ()
         finally:
             model.finish.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_add_rejects_symlink_service_data_and_failed_persistence(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(project, target_is_directory=True)
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    (parent / "nested").mkdir()
+    parent_link = tmp_path / "parent-link"
+    parent_link.symlink_to(parent, target_is_directory=True)
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            schema_version=1,
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            with pytest.raises(ValueError):
+                await service.add_project(link)
+            with pytest.raises(ValueError):
+                await service.add_project(parent_link / "nested")
+            with pytest.raises(ValueError):
+                await service.add_project(tmp_path)
+            with patch.object(
+                service.store, "replace_workspace_grants", side_effect=ControlStoreError
+            ):
+                with pytest.raises(ControlStoreError):
+                    await service.add_project(project)
+            assert service.workspaces == ()
+            assert await service.store.list_workspace_grants("default") == ()
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_legacy_config_live_grants_survive_restart_and_empty_removal(tmp_path):
+    from src.desktop.settings import load_settings, save_settings
+
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    config = LocalServiceConfig(
+        ServicePaths(
+            tmp_path / "runs.db",
+            tmp_path / "tools.db",
+            tmp_path / "control.db",
+            tmp_path / "artifacts",
+        ),
+        "test/model",
+        workspaces=(WorkspaceConfig("original-id", first),),
+    )
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            await service.add_project(second)
+        finally:
+            await service.close()
+        advanced = load_settings(config)
+        assert len(advanced.workspaces) == 2
+        save_settings(
+            config, replace(advanced, workspaces=(WorkspaceConfig("original-id", first),))
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            assert service.workspaces == (WorkspaceConfig("original-id", first),)
+            await service.remove_project("original-id")
+        finally:
+            await service.close()
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            assert service.workspaces == ()
+            restored = await service.add_project(first)
+            assert restored.workspace_id == "original-id"
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_grant_write_finishes_before_snapshot_is_released(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            schema_version=1,
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        original = service.store.replace_workspace_grants
+
+        async def delayed(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await original(*args, **kwargs)
+
+        try:
+            with patch.object(service.store, "replace_workspace_grants", side_effect=delayed):
+                adding = asyncio.create_task(service.add_project(project))
+                await entered.wait()
+                adding.cancel()
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await adding
+            assert service.workspaces == await service.store.list_workspace_grants("default")
+            assert len(service.workspaces) == 1
+        finally:
+            release.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_long_or_dotted_project_id_uses_provider_safe_name_and_mcp_fallback(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    identifier = "team.project." + "x" * 80
+
+    class Model:
+        names = []
+
+        async def complete(self, request):
+            self.names = [tool.name for tool in request.tools]
+            return ModelResponse("done")
+
+    class Fallback:
+        called = False
+
+        async def execute(self, request):
+            self.called = True
+            from src.core.tools.contracts import ToolResult
+
+            return ToolResult(ToolResultStatus.DENIED, execution_key=request.idempotency_key)
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(WorkspaceConfig(identifier, project),),
+        )
+        model = Model()
+        service = await create_local_service(config, ServiceDependencies(model=model))
+        try:
+            session = await service.create_session(workspace_id=identifier)
+            assert (await service.submit(session.session_id, "hello", "first")).final_text == "done"
+            assert len(model.names) >= 6
+            assert all(len(name) <= 64 and "." not in name for name in model.names), model.names
+            assert service._project_registry is not None
+            fallback = Fallback()
+            gateway = ProjectToolGateway(service._project_registry, fallback)
+            request = ToolRequest.from_call(
+                ToolCallRequest(
+                    "mcp-call",
+                    "server__file_read",
+                    "{}",
+                    requires_approval=False,
+                    approval_scope="execute",
+                    workspace_id="mcp",
+                ),
+                run_id=RunId("run"),
+                session_id=SessionId(session.session_id),
+                step_id="step-mcp",
+                approval=ToolApproval.NOT_REQUIRED,
+            )
+            await gateway.execute(request)
+            assert fallback.called
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_remove_after_approval_cannot_restore_remembered_permission(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    class Model:
+        calls = 0
+
+        async def complete(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return ModelResponse(
+                    tool_calls=(
+                        ModelToolCall(
+                            "patch-call",
+                            "project__apply_patch",
+                            json.dumps(
+                                {
+                                    "path": "note.txt",
+                                    "sha256_before": "missing",
+                                    "patch": "--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1,1 @@\n+ok\n",
+                                }
+                            ),
+                        ),
+                    )
+                )
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(WorkspaceConfig("project", project),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            session = await service.create_session(workspace_id="project")
+            waiting = await service.submit(session.session_id, "write", "first")
+            assert waiting.status.value == "waiting_approval"
+            actual_decide = service.decide
+
+            async def decide_then_remove(*args, **kwargs):
+                result = await actual_decide(*args, **kwargs)
+                await service.remove_project("project")
+                return result
+
+            with patch.object(service, "decide", side_effect=decide_then_remove):
+                await service.decide_and_remember(
+                    session.session_id,
+                    waiting.run_id.value,
+                    "first",
+                    "patch-call",
+                    True,
+                    PermissionLifetime.ALWAYS,
+                )
+            assert await service.store.list_rules("default", limit=10) == ()
+            await service.add_project(project)
+            assert await service.store.list_rules("default", limit=10) == ()
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_submit_waiting_for_removal_cannot_start_in_revoked_project(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        paths = ServicePaths(
+            tmp_path / "runs.db",
+            tmp_path / "tools.db",
+            tmp_path / "control.db",
+            tmp_path / "artifacts",
+        )
+        store = SQLiteControlStore(paths.control_db)
+        await store.open()
+        await store.replace_workspace_grants("default", (WorkspaceConfig("project", project),))
+        await store.close()
+        service = await create_local_service(
+            LocalServiceConfig(paths, "test/model", schema_version=1),
+            ServiceDependencies(model=Model()),
+        )
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        original = service.store.replace_workspace_grants
+
+        async def delayed(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await original(*args, **kwargs)
+
+        try:
+            session = await service.create_session(workspace_id="project")
+            with patch.object(service.store, "replace_workspace_grants", side_effect=delayed):
+                removing = asyncio.create_task(service.remove_project("project"))
+                await entered.wait()
+                submitting = asyncio.create_task(
+                    service.submit(session.session_id, "work", "first")
+                )
+                release.set()
+                await removing
+                with pytest.raises(ValueError):
+                    await submitting
+            assert await service.current_run(session.session_id) is None
+        finally:
+            release.set()
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_project_prefix_avoids_existing_mcp_tool_name(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    class Model:
+        async def complete(self, request):
+            return ModelResponse("done")
+
+    async def scenario():
+        config = LocalServiceConfig(
+            ServicePaths(
+                tmp_path / "runs.db",
+                tmp_path / "tools.db",
+                tmp_path / "control.db",
+                tmp_path / "artifacts",
+            ),
+            "test/model",
+            workspaces=(WorkspaceConfig("server", project),),
+        )
+        service = await create_local_service(config, ServiceDependencies(model=Model()))
+        try:
+            registry = service._project_registry
+            assert registry is not None
+            registry.reserve_names(frozenset({"server__file_read"}))
+            assert "server__file_read" not in {spec.name for spec in registry.snapshot.specs}
+            assert not registry.is_local_name("server__file_read")
+            assert len(registry.snapshot.specs) == 6
+        finally:
             await service.close()
 
     asyncio.run(scenario())

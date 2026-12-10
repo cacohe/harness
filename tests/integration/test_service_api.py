@@ -787,14 +787,18 @@ def test_permission_resources_derive_rules_from_owned_pending_calls(tmp_path):
             {"path": path, "sha256_before": "missing", "patch": patch},
             separators=(",", ":"),
         )
-        return ModelResponse(tool_calls=(ModelToolCall(identifier, "project__apply_patch", arguments),))
+        return ModelResponse(
+            tool_calls=(ModelToolCall(identifier, "project__apply_patch", arguments),)
+        )
 
     def command_call(identifier):
         arguments = json.dumps(
             {"argv": [sys.executable, "-c", "print('secret-command-argument')"]},
             separators=(",", ":"),
         )
-        return ModelResponse(tool_calls=(ModelToolCall(identifier, "project__run_command", arguments),))
+        return ModelResponse(
+            tool_calls=(ModelToolCall(identifier, "project__run_command", arguments),)
+        )
 
     class Model:
         calls = 0

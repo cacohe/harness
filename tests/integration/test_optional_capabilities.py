@@ -343,23 +343,27 @@ def test_service_rejects_docker_mount_with_hardlink_to_symlinked_config(tmp_path
     asyncio.run(scenario())
 
 
-def test_mcp_connection_closes_when_tool_names_collide(tmp_path):
+def test_project_tool_prefix_avoids_mcp_name_collision(tmp_path):
     client = MCPClient("file_read")
     first = tmp_path / "project"
-    second = tmp_path / "other"
     first.mkdir()
-    second.mkdir()
     config = _config(
         tmp_path,
-        workspaces=(WorkspaceConfig("project", first), WorkspaceConfig("other", second)),
+        workspaces=(WorkspaceConfig("project", first),),
         mcp=(MCPServerConfig("project", "http", url="https://example.com/mcp"),),
     )
 
     async def scenario():
-        with pytest.raises(ValueError, match="tool name"):
-            await create_local_service(
-                config, ServiceDependencies(mcp_client_factory=lambda _source: client)
-            )
+        service = await create_local_service(
+            config, ServiceDependencies(mcp_client_factory=lambda _source: client)
+        )
+        try:
+            assert service._project_registry is not None
+            names = {spec.name for spec in service._project_registry.snapshot.specs}
+            assert "project__file_read" not in names
+            assert len(names) == 6
+        finally:
+            await service.close()
         assert client.closed
 
     asyncio.run(scenario())

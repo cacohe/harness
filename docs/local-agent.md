@@ -163,8 +163,9 @@ Linux 为 `$XDG_CONFIG_HOME` 或 `~/.config`）；首次启动会创建该文件
 
 新版配置中，原生设置和工作台内的 **Model settings** 都写入同一个 TOML 模型配置；
 密钥只保存在系统凭据库，TOML 只记录引用。工作区授权保存在 `control.db`。
-独立的 `harness serve` 读取同一配置。旧版扁平 TOML 保持兼容；按上文命令迁移后才
-启用共享设置。桌面外观和面板状态保存在 Electron 的 `ui.json`。
+独立的 `harness serve` 读取同一配置。旧版扁平 TOML 保持兼容；在桌面工作台修改项目后，
+项目授权以 `control.db` 为准，原生高级设置也会读取和修改这份列表。按上文命令迁移后
+启用共享模型设置。桌面外观和面板状态保存在 Electron 的 `ui.json`。
 
 ### 使用和恢复
 

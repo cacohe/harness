@@ -99,7 +99,9 @@ async def create_local_service(
     await store.open()
     mcp_gateway: MCPToolGateway | None = None
     try:
-        if config.schema_version == 1:
+        if config.schema_version == 1 or await store.has_workspace_grant_override(
+            config.profile_id
+        ):
             config = replace(
                 config, workspaces=await store.list_workspace_grants(config.profile_id)
             )
@@ -162,12 +164,7 @@ async def create_local_service(
                 await mcp_gateway.add_server(server.name, server)
             guarded_mcp = PolicyToolGateway(policy, mcp_gateway)
             for spec in mcp_gateway.specs:
-                if (
-                    spec.name in routes
-                    or spec.name in {"read_artifact", "load_skill"}
-                    or spec.name in registry.snapshot.names
-                    or spec.name in registry.snapshot.gateways
-                ):
+                if spec.name in routes or spec.name in {"read_artifact", "load_skill"}:
                     raise ValueError(f"Duplicate tool name: {spec.name}")
                 routes[spec.name] = guarded_mcp
                 extra_specs.append(spec)

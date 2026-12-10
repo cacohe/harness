@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import stat
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext
 from hashlib import sha256
@@ -26,7 +27,7 @@ from src.service.permissions import (
     PersistentPermissionPolicy,
 )
 from src.service.project_changes import project_changes, project_diff
-from src.service.project_registry import ProjectRegistry
+from src.service.project_registry import ProjectRegistry, ProjectSnapshot
 
 
 class UnknownSessionError(LookupError):
@@ -110,6 +111,13 @@ class LocalAgentService:
         if not root.is_absolute():
             raise ValueError("Project folder must be absolute")
         WorkspaceConfig("project-validation", root)
+        for component in (root, *root.parents):
+            metadata = component.lstat()
+            if stat.S_ISLNK(metadata.st_mode) or (
+                getattr(metadata, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            ):
+                raise ValueError("Project path contains a link")
         canonical = root.resolve(strict=True)
         if any(path.resolve(strict=False).is_relative_to(canonical) for path in registry.protected):
             raise ValueError("Project contains service data")
@@ -126,8 +134,7 @@ class LocalAgentService:
             workspace = WorkspaceConfig(identifier, canonical)
             grants = (*self.workspaces, workspace)
             snapshot = registry.prepare(grants)
-            await self.store.replace_workspace_grants(self._agent.profile_id.value, grants)
-            registry.snapshot = snapshot
+            await self._commit_project_snapshot(grants, snapshot)
             return workspace
 
     async def remove_project(self, workspace_id: str) -> None:
@@ -145,10 +152,35 @@ class LocalAgentService:
             await self._project_change_available(None)
             grants = tuple(item for item in self.workspaces if item.workspace_id != workspace_id)
             snapshot = registry.prepare(grants)
-            await self.store.replace_workspace_grants(
-                self._agent.profile_id.value, grants, revoke_ids=(workspace_id,)
+            retired = next(item for item in self.workspaces if item.workspace_id == workspace_id)
+            await self._commit_project_snapshot(
+                grants, snapshot, revoke_ids=(workspace_id,), retired=retired
             )
-            registry.snapshot = snapshot
+
+    async def _commit_project_snapshot(
+        self,
+        grants: tuple[WorkspaceConfig, ...],
+        snapshot: ProjectSnapshot,
+        *,
+        revoke_ids: tuple[str, ...] = (),
+        retired: WorkspaceConfig | None = None,
+    ) -> None:
+        assert self._project_registry is not None
+        operation = asyncio.create_task(
+            self.store.replace_workspace_grants(
+                self._agent.profile_id.value, grants, revoke_ids=revoke_ids, retired=retired
+            )
+        )
+        cancelled = False
+        while not operation.done():
+            try:
+                await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                cancelled = True
+        await operation
+        self._project_registry.publish(snapshot)
+        if cancelled:
+            raise asyncio.CancelledError
 
     def _now(self) -> str:
         return self._clock.now().isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -543,7 +575,10 @@ class LocalAgentService:
             effect,
             lifetime,
         )
-        return await self._permissions.persist_remembered(rule)
+        saved = await self._persist_remembered_if_granted(rule)
+        if saved is None:
+            raise ValueError("Project is no longer authorized")
+        return saved
 
     async def decide_and_remember(
         self,
@@ -563,8 +598,19 @@ class LocalAgentService:
             lifetime,
         )
         state = await self.decide(session_id, run_id, tool_call_id, approved)
-        await self._permissions.persist_remembered(rule)
+        await self._persist_remembered_if_granted(rule)
         return state
+
+    async def _persist_remembered_if_granted(self, rule: PermissionRule) -> PermissionRule | None:
+        async with self._scope_lock:
+            registry = self._project_registry
+            if (
+                registry is not None
+                and registry.is_local_name(rule.target.tool_name)
+                and rule.target.workspace_id not in {item.workspace_id for item in self.workspaces}
+            ):
+                return None
+            return await self._permissions.persist_remembered(rule)
 
     async def _prepare_permission(
         self,
