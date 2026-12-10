@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -29,6 +30,7 @@ from src.desktop.ui import mount_desktop_ui
 from src.service.auth import (
     AuthenticatedPrincipal,
     AuthenticationError,
+    CredentialKind,
     LocalAuthenticator,
 )
 from src.service.control_store import ControlStoreError
@@ -92,6 +94,10 @@ class _ModelSettings(_Body):
 
 class _DesktopExchange(_Body):
     grant: str
+
+
+class _ProjectAdd(_Body):
+    root: str
 
 
 class _BadRequest(ValueError):
@@ -229,6 +235,42 @@ def create_app(
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    if desktop_ui_root is not None and native_control_secret is not None:
+
+        def require_native(request: Request, principal: AuthenticatedPrincipal) -> None:
+            supplied = request.headers.get("x-harness-native-control", "")
+            if (
+                principal.kind is not CredentialKind.DESKTOP
+                or principal.profile_id != service._agent.profile_id.value
+                or not hmac.compare_digest(supplied, native_control_secret)
+            ):
+                raise AuthenticationError
+
+        @routes.post("/projects")
+        async def add_project(
+            request: Request, principal: AuthenticatedPrincipal = Depends(authorize)
+        ) -> JSONResponse:
+            require_native(request, principal)
+            data = _ProjectAdd.model_validate_json(
+                await _body(request, min(max_request_bytes, 8192))
+            )
+            if len(data.root.encode("utf-8")) > 4096:
+                raise ValueError("Project path is too long")
+            workspace = await service.add_project(Path(data.root))
+            return JSONResponse(
+                {"workspace_id": workspace.workspace_id, "root": str(workspace.root)}
+            )
+
+        @routes.delete("/projects/{workspace_id}")
+        async def remove_project(
+            workspace_id: str,
+            request: Request,
+            principal: AuthenticatedPrincipal = Depends(authorize),
+        ) -> Response:
+            require_native(request, principal)
+            await service.remove_project(workspace_id)
+            return Response(status_code=204)
 
     if model_settings is not None:
         settings = model_settings

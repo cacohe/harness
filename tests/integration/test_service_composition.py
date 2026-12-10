@@ -91,16 +91,18 @@ def test_service_composes_persistent_policy_and_workspace_tools_across_restart(t
             self.calls += 1
             names = {tool.name for tool in request.tools}
             assert {
-                "file_read",
-                "directory_list",
-                "workspace_search",
-                "apply_patch",
-                "git_status",
-                "run_command",
+                "project__file_read",
+                "project__directory_list",
+                "project__workspace_search",
+                "project__apply_patch",
+                "project__git_status",
+                "project__run_command",
             } <= names
             if self.calls == 1:
                 return ModelResponse(
-                    tool_calls=(ModelToolCall("read-call", "file_read", '{"path":"note.txt"}'),)
+                    tool_calls=(
+                        ModelToolCall("read-call", "project__file_read", '{"path":"note.txt"}'),
+                    )
                 )
             return ModelResponse("done")
 
@@ -121,7 +123,7 @@ def test_service_composes_persistent_policy_and_workspace_tools_across_restart(t
             state = await service.submit(session.session_id, "read note", "submission")
             assert state.final_text == "done"
             first_audit = await service.store.list_audit("default", limit=10)
-            assert any(item.tool_name == "file_read" for item in first_audit)
+            assert any(item.tool_name == "project__file_read" for item in first_audit)
         finally:
             await service.close()
 
@@ -153,7 +155,7 @@ def test_remembered_write_dispatches_through_real_local_gateway(tmp_path):
                     separators=(",", ":"),
                 )
                 return ModelResponse(
-                    tool_calls=(ModelToolCall("patch-call", "apply_patch", arguments),)
+                    tool_calls=(ModelToolCall("patch-call", "project__apply_patch", arguments),)
                 )
             return ModelResponse("done")
 
@@ -177,7 +179,7 @@ def test_remembered_write_dispatches_through_real_local_gateway(tmp_path):
                     PolicyEffect.ALLOW,
                     PermissionLifetime.ALWAYS,
                     PolicyTarget(
-                        "apply_patch",
+                        "project__apply_patch",
                         OperationClass.WRITE,
                         "project",
                         resource="created.txt",

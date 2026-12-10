@@ -25,9 +25,10 @@ export type WorkbenchProps = {
   workspaces?: WorkspaceView[];
   model?: string;
   onOpenModelSettings?: () => void;
+  onAddProject?: () => void;
 };
 
-export function Workbench({ client, sessions, selectedSessionId, workspaces = [], model, onOpenModelSettings }: WorkbenchProps) {
+export function Workbench({ client, sessions, selectedSessionId, workspaces = [], model, onOpenModelSettings, onAddProject }: WorkbenchProps) {
   const activeId = selectedSessionId ?? "";
   const [drafts, setDrafts] = useState(() => new Map<string, { message: string; revision: number }>());
   function setMessage(message: string) {
@@ -50,13 +51,14 @@ export function Workbench({ client, sessions, selectedSessionId, workspaces = []
 
   if (!selectedSessionId) {
     return <div className="workbench workbench--empty workbench--context-collapsed">
-      <SessionPane sessions={sessions} workspaces={workspaces} />
+      <SessionPane sessions={sessions} workspaces={workspaces} onAddProject={onAddProject} />
       <div className="workbench__primary"><div className="conversation__empty"><h2>Start a project conversation</h2><p>Select a project in the sidebar to create a session.</p></div></div>
     </div>;
   }
   return (
     <SelectedSessionWorkbench
       onOpenModelSettings={onOpenModelSettings}
+      onAddProject={onAddProject}
       key={selectedSessionId}
       message={drafts.get(selectedSessionId)?.message ?? ""}
       draftRevision={drafts.get(selectedSessionId)?.revision ?? 0}
@@ -71,7 +73,7 @@ export function Workbench({ client, sessions, selectedSessionId, workspaces = []
   );
 }
 
-function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspaces, model, onOpenModelSettings, message, draftRevision, setMessage, clearMessage }: Omit<WorkbenchProps, "selectedSessionId"> & { selectedSessionId: string } & {
+function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspaces, model, onOpenModelSettings, onAddProject, message, draftRevision, setMessage, clearMessage }: Omit<WorkbenchProps, "selectedSessionId"> & { selectedSessionId: string } & {
   message: string;
   draftRevision: number;
   setMessage: (message: string) => void;
@@ -168,7 +170,7 @@ function SelectedSessionWorkbench({ client, sessions, selectedSessionId, workspa
 
   return (
     <div className={`workbench ${sessionsCollapsed ? "workbench--sessions-collapsed" : ""} ${contextCollapsed ? "workbench--context-collapsed" : ""}`}>
-      {!sessionsCollapsed ? <SessionPane sessions={sessions} workspaces={workspaces} activeRun={currentRun.run} /> : null}
+      {!sessionsCollapsed ? <SessionPane sessions={sessions} workspaces={workspaces} activeRun={currentRun.run} onAddProject={onAddProject} /> : null}
       {!sessionsCollapsed && <button type="button" tabIndex={-1} aria-label="Close sessions panel" className="workbench__scrim workbench__scrim--sessions" onClick={toggleSessions} />}
       <div className="workbench__primary">
         <header className="workbench__toolbar">

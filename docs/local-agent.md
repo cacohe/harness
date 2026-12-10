@@ -150,8 +150,10 @@ npm --prefix desktop exec -- install-electron
 ### 配置模型和项目
 
 1. 打开 **Model and project settings**。首次启动缺少默认 OpenAI 模型的凭据时，应用会直接打开设置。填写 LiteLLM 模型名称、供应商 API Key，以及兼容服务需要的 API base URL。自定义地址支持 HTTPS 和本机 HTTP；对无需认证的本机兼容服务，可以填写占位 Key `local`。
-2. 点击 **Test connection**，向所选模型发送一条简短消息。这会使用供应商额度。验证成功后，点击 **Add folder…**，选择项目并核对授权路径。可以添加多个目录，也可以留空，只使用对话。
-3. 点击 **Save** 启动工作台。窗口顶部显示实际生效的模型和授权目录。工作台内再次打开设置会重新启动本地服务，请先处理运行中的任务并保存需要保留的草稿。
+2. 点击 **Test connection**，向所选模型发送一条简短消息。这会使用供应商额度。验证成功后点击 **Save** 启动工作台。
+3. 在工作台点击 **Projects** 或左栏 **Add project…**，用系统目录选择器选择项目并确认授权。可添加多个目录，项目列表会立即更新，窗口和本地服务不会重启。点击项目旁的 **New conversation** 即可在该目录创建会话。
+
+移除项目时，需要在原生对话框中确认。运行中或等待审批的项目暂不能移除；已有会话保留在 **Unavailable projects**，重新授权同一目录后可继续使用。**Advanced settings** 仍会重启工作台，修改高级配置前请处理运行中的任务和未发送草稿。
 
 桌面启动会读取当前目录已有的 `harness.toml`。如果没有，会使用用户配置目录中的
 `harness/config.toml`（Windows 为 `%APPDATA%`，macOS 为 `~/Library/Application Support`，

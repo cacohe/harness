@@ -19,13 +19,10 @@ from src.adapters.skills.filesystem import FilesystemSkillProvider
 from src.adapters.tools.catalog import ToolCatalog, ToolCatalogEntry
 from src.adapters.tools.docker import DockerInvocation, DockerToolGateway
 from src.adapters.tools.execution_store import SQLiteToolExecutionStore
-from src.adapters.tools.local import LocalToolGateway
 from src.adapters.tools.mcp import MCPToolGateway
 from src.adapters.tools.mcp_client import mcp_client_factory
 from src.adapters.tools.policy import PolicyToolGateway
 from src.adapters.tools.router import ProjectScopeGateway, ToolRouter
-from src.adapters.tools.workspace import workspace_entries
-from src.adapters.tools.workspace_paths import WorkspacePaths
 from src.application.composition import ApplicationConfig, create_production_agent
 from src.core.context.contracts import ContextRequest, TokenCounter
 from src.core.context.model import ModelGateway, ModelMessage, ModelRole
@@ -39,6 +36,7 @@ from src.service.control_store import SQLiteControlStore
 from src.service.facade import LocalAgentService
 from src.service.model_settings import DesktopModelGateway, DesktopModelSettings
 from src.service.permissions import PersistentPermissionPolicy
+from src.service.project_registry import ProjectRegistry
 
 
 class SystemClock:
@@ -135,28 +133,23 @@ async def create_local_service(
         )
         if model_settings:
             protected_paths += (model_settings.path.parent,)
-        workspace_paths = tuple(
-            WorkspacePaths(workspace, protected=protected_paths) for workspace in config.workspaces
-        )
-        entries = workspace_entries(workspace_paths)
         policy = PersistentPermissionPolicy(store, profile_id=config.profile_id)
         selected_tools = dependencies.tools
         routes: dict[str, ToolGateway] = {}
         extra_specs: list[ToolSpec] = []
         execution_store: SQLiteToolExecutionStore | None = None
-        if entries or config.mcp_servers or config.docker:
-            execution_store = SQLiteToolExecutionStore(paths.tool_db)
-            await execution_store.recover_abandoned()
-        if entries:
-            assert execution_store is not None
-            local_gateway = LocalToolGateway(
-                ToolCatalog(entries),
-                execution_store,
-                externalizer,
-                timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
-            )
-            guarded_gateway = PolicyToolGateway(policy, local_gateway)
-            routes.update({entry.spec.name: guarded_gateway for entry in entries})
+        execution_store = SQLiteToolExecutionStore(paths.tool_db)
+        await execution_store.recover_abandoned()
+        registry = ProjectRegistry(
+            config.workspaces,
+            protected=protected_paths,
+            execution_store=execution_store,
+            externalizer=externalizer,
+            policy=policy,
+            store=store,
+            profile_id=config.profile_id,
+            timeout_seconds=min(60.0, app_config.limits.max_elapsed_seconds),
+        )
         if config.mcp_servers:
             assert execution_store is not None
             mcp_gateway = MCPToolGateway(
@@ -169,7 +162,12 @@ async def create_local_service(
                 await mcp_gateway.add_server(server.name, server)
             guarded_mcp = PolicyToolGateway(policy, mcp_gateway)
             for spec in mcp_gateway.specs:
-                if spec.name in routes or spec.name in {"read_artifact", "load_skill"}:
+                if (
+                    spec.name in routes
+                    or spec.name in {"read_artifact", "load_skill"}
+                    or spec.name in registry.snapshot.names
+                    or spec.name in registry.snapshot.gateways
+                ):
                     raise ValueError(f"Duplicate tool name: {spec.name}")
                 routes[spec.name] = guarded_mcp
                 extra_specs.append(spec)
@@ -244,9 +242,10 @@ async def create_local_service(
             )
             routes[spec.name] = PolicyToolGateway(policy, docker_gateway)
             extra_specs.append(spec)
+        registry.reserve_names(frozenset(routes))
         if routes:
             selected_tools = ToolRouter(routes, fallback=dependencies.tools)
-        scoped_tools = {entry.spec.name: entry.spec.workspace_id for entry in entries}
+        scoped_tools: dict[str, str] = {}
         if config.docker:
             scoped_tools["docker_run"] = config.docker.workspace_id
         if selected_tools is not None and scoped_tools:
@@ -257,6 +256,9 @@ async def create_local_service(
                 frozenset(workspace.workspace_id for workspace in config.workspaces),
                 config.profile_id,
             )
+        from src.service.project_registry import ProjectToolGateway
+
+        selected_tools = ProjectToolGateway(registry, selected_tools)
         skills = dependencies.skills or (
             FilesystemSkillProvider(config.skill_root) if config.skill_root else None
         )
@@ -282,13 +284,14 @@ async def create_local_service(
             if session is None or session.profile_id != config.profile_id:
                 raise ValueError("Session is unavailable")
             project_id = session.workspace_id
-            granted = frozenset(item.workspace_id for item in config.workspaces)
+            snapshot = registry.snapshot
+            granted = frozenset(item.workspace_id for item in snapshot.workspaces)
             if project_id is not None and project_id not in granted:
                 raise ValueError("Project is no longer authorized")
             project_specs = tuple(
-                entry.spec
-                for entry in entries
-                if project_id is None or entry.spec.workspace_id == project_id
+                spec
+                for spec in snapshot.specs
+                if project_id is None or spec.workspace_id == project_id
             )
             extras = tuple(
                 spec
@@ -344,4 +347,6 @@ async def create_local_service(
         config.model,
         config.workspaces,
         model_settings,
+        project_registry=registry,
+        fixed_project_ids=frozenset({config.docker.workspace_id}) if config.docker else frozenset(),
     )

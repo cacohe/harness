@@ -1,6 +1,8 @@
 interface Window {
   harnessDesktop?: {
     openSettings(): void;
+    chooseProject(token: string): Promise<{ project: { workspace_id: string; root: string } } | { cancelled: true }>;
+    removeProject(token: string, workspaceId: string): Promise<{ removed: string } | { cancelled: true }>;
     reconnect(): void;
     getPanelCollapsed(panel: "sessions" | "context"): boolean;
     setPanelCollapsed(panel: "sessions" | "context", collapsed: boolean): void;
