@@ -27,6 +27,9 @@
 :root[data-theme="dark"][data-accent="orange"] { --accent: #ffae72; --accent-hover: #ffc397; --soft: #483226; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); }
+html:has(.shell--desktop),
+html:has(.shell--desktop) body,
+html:has(.shell--desktop) #root { height: 100%; overflow: hidden; }
 button, textarea, input { font: inherit; }
 button { border: 1px solid var(--line); border-radius: .5rem; padding: .58rem .8rem; background: var(--surface); color: var(--text); cursor: pointer; }
 button:hover { border-color: var(--accent); }
