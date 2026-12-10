@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, session } = require("electron");
 const { join } = require("node:path");
 const { uiPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
@@ -59,6 +59,15 @@ async function openWindow() {
     return event.sender === window.webContents && frame && frame === window.webContents.mainFrame
       && new URL(frame.url).origin === launchUrl.origin;
   }
+  ipcMain.handle("harness:copy-text", (event, text) => {
+    if (!fromWorkbench(event) || typeof text !== "string") return false;
+    try {
+      clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   ipcMain.on("harness:read-panel", (event, panel) => {
     event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && ui.getPanel(panel);
   });

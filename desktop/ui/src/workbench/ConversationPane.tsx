@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
@@ -102,15 +102,34 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
 }
 
 function Interaction({ interaction }: { interaction: TimelineInteraction }) {
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   if (interaction.kind === "tool_batch") {
     return <ToolBatch interaction={interaction} />;
   }
+  const role = interaction.kind === "user_message" ? "user" : "Harness";
+  const text = interaction.text;
+
+  async function copyMessage() {
+    try {
+      const copied = await window.harnessDesktop?.copyText(text);
+      setCopyStatus(copied ? "copied" : "failed");
+    } catch {
+      setCopyStatus("failed");
+    }
+  }
+
   return (
     <article className={`interaction interaction--${interaction.kind}`}>
-      <p className="interaction__role">
-        {interaction.kind === "user_message" ? "You" : "Harness"}
-      </p>
+      <div className="interaction__header">
+        <p className="interaction__role">{interaction.kind === "user_message" ? "You" : "Harness"}</p>
+        <button type="button" className="interaction__copy" aria-label={`Copy ${role} message`} onClick={() => void copyMessage()}>Copy</button>
+      </div>
       <p>{interaction.text}</p>
+      {copyStatus !== "idle" ? (
+        <p role={copyStatus === "failed" ? "alert" : "status"} className="interaction__copy-status">
+          {copyStatus === "copied" ? "Copied to clipboard" : "Could not copy message"}
+        </p>
+      ) : null}
     </article>
   );
 }
