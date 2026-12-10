@@ -137,6 +137,32 @@ def test_native_desktop_project_api_requires_both_secrets(tmp_path):
                     )
                 ).status_code == 401
                 authorized = {**headers, "X-Harness-Native-Control": "private-native-key"}
+                protected = await client.post(
+                    "/v1/projects", json={"root": str(tmp_path)}, headers=authorized
+                )
+                assert protected.status_code == 400
+                assert protected.json() == {
+                    "error": {
+                        "code": "invalid_project",
+                        "message": (
+                            "Choose a specific project folder. This folder contains Harness "
+                            "service data and cannot be added."
+                        ),
+                    }
+                }
+                with patch.object(
+                    service, "add_project", side_effect=ValueError("private implementation detail")
+                ):
+                    unknown = await client.post(
+                        "/v1/projects", json={"root": str(project)}, headers=authorized
+                    )
+                assert unknown.status_code == 400
+                assert unknown.json() == {
+                    "error": {
+                        "code": "invalid_project",
+                        "message": "The selected folder could not be added.",
+                    }
+                }
                 result = await client.post(
                     "/v1/projects", json={"root": str(project)}, headers=authorized
                 )
