@@ -150,6 +150,19 @@ def test_native_desktop_project_api_requires_both_secrets(tmp_path):
                         ),
                     }
                 }
+                missing = await client.post(
+                    "/v1/projects", json={"root": str(project / "missing")}, headers=authorized
+                )
+                assert missing.status_code == 400
+                assert missing.json() == {
+                    "error": {
+                        "code": "invalid_project",
+                        "message": (
+                            "Choose a project folder that exists and does not pass through a "
+                            "symbolic link or junction."
+                        ),
+                    }
+                }
                 with patch.object(
                     service, "add_project", side_effect=ValueError("private implementation detail")
                 ):

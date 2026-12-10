@@ -5,6 +5,7 @@ const { readFileSync } = require("node:fs");
 const { notificationBody } = require("./notification.cjs");
 const { parseLaunchRequest } = require("./launch-request.cjs");
 const { createProjectControl } = require("./project-control.cjs");
+const { createProjectConsent } = require("./project-consent.cjs");
 
 async function openWindow() {
   const { url: launchUrl, nativeSecret } = parseLaunchRequest(readFileSync(0, "utf8"));
@@ -44,18 +45,11 @@ async function openWindow() {
     return event.sender === window.webContents && frame && frame === window.webContents.mainFrame
       && new URL(frame.url).origin === launchUrl.origin;
   }
-  const projects = createProjectControl({ dialog, window, origin: launchUrl.origin, nativeSecret });
-  ipcMain.handle("harness:choose-project", async (event) => {
-    if (!fromWorkbench(event)) throw new Error("Unauthorized project request");
-    return projects.chooseProject();
-  });
-  ipcMain.handle("harness:authorize-project", async (event, token, selectionId) => {
+  const confirmProjectFolder = createProjectConsent({ BrowserWindow, parent: window });
+  const projects = createProjectControl({ dialog, confirmProjectFolder, window, origin: launchUrl.origin, nativeSecret });
+  ipcMain.handle("harness:choose-project", async (event, token) => {
     if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");
-    return projects.authorizeProject(token, selectionId);
-  });
-  ipcMain.handle("harness:cancel-project-selection", async (event, selectionId) => {
-    if (!fromWorkbench(event)) throw new Error("Unauthorized project request");
-    return projects.cancelProjectSelection(selectionId);
+    return projects.chooseProject(token);
   });
   ipcMain.handle("harness:remove-project", async (event, token, workspaceId) => {
     if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");

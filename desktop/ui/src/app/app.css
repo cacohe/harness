@@ -101,10 +101,6 @@ dt { color: var(--muted); } dd { margin: 0; font-size: .86rem; }
 .projects-panel footer { justify-content: flex-end; }
 .projects-panel footer button:last-child { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .projects-panel__error { color: #b5232a; }
-.projects-panel__confirmation { display: grid; gap: .65rem; margin-top: 1.2rem; }
-.projects-panel__confirmation > span { color: var(--muted); font-size: .78rem; font-weight: 650; }
-.projects-panel__confirmation code { overflow-wrap: anywhere; padding: .8rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--rail); font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; font-size: .82rem; }
-.projects-panel__confirmation footer { margin-top: .55rem; }
 @media (max-width: 540px) { .projects-panel li { flex-wrap: wrap; } .projects-panel li div { flex-basis: 100%; } }
 @media (max-width: 820px) {
   .shell--desktop .shell__brand { width: auto; }

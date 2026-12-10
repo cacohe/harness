@@ -1,17 +1,11 @@
-const { randomUUID } = require("node:crypto");
-
 function createProjectControl({
   dialog,
+  confirmProjectFolder,
   window,
   origin,
   nativeSecret,
   fetcher = fetch,
-  makeSelectionId = randomUUID,
-  now = Date.now,
-  selectionTtlMs = 2 * 60 * 1000,
 }) {
-  const pendingSelections = new Map();
-
   async function request(token, method, path, body) {
     const response = await fetcher(`${origin}${path}`, {
       method,
@@ -34,38 +28,15 @@ function createProjectControl({
     return response.status === 204 ? null : response.json();
   }
 
-  async function chooseProject() {
+  async function chooseProject(token) {
     const chosen = await dialog.showOpenDialog(window, {
       title: "Add project folder", properties: ["openDirectory"],
     });
     if (chosen.canceled || chosen.filePaths.length !== 1) return { cancelled: true };
     const root = chosen.filePaths[0];
-    let id = makeSelectionId();
-    while (pendingSelections.has(id)) id = makeSelectionId();
-    const expiresAt = now() + selectionTtlMs;
-    pendingSelections.set(id, { root, expiresAt });
-    return { selection: { id, root, expiresAt } };
-  }
-
-  async function authorizeProject(token, selectionId) {
-    if (typeof selectionId !== "string" || selectionId.length > 256) {
-      throw new Error("Project folder selection is no longer available. Choose the folder again.");
-    }
-    const selection = pendingSelections.get(selectionId);
-    if (!selection) {
-      throw new Error("Project folder selection is no longer available. Choose the folder again.");
-    }
-    pendingSelections.delete(selectionId);
-    if (selection.expiresAt < now()) {
-      throw new Error("Project folder selection has expired. Choose the folder again.");
-    }
-    const { root } = selection;
+    if (window.isDestroyed?.()) return { cancelled: true };
+    if (!await confirmProjectFolder(root)) return { cancelled: true };
     return { project: await request(token, "POST", "/v1/projects", { root }) };
-  }
-
-  function cancelProjectSelection(selectionId) {
-    if (typeof selectionId === "string") pendingSelections.delete(selectionId);
-    return { cancelled: true };
   }
 
   async function removeProject(token, workspaceId) {
@@ -85,7 +56,7 @@ function createProjectControl({
     return { removed: workspaceId };
   }
 
-  return { chooseProject, authorizeProject, cancelProjectSelection, removeProject };
+  return { chooseProject, removeProject };
 }
 
 module.exports = { createProjectControl };

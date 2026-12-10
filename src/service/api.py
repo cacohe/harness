@@ -117,6 +117,10 @@ def _project_error(error: ValueError) -> JSONResponse:
     messages = {
         "Live projects are unavailable": "Projects cannot be changed in this configuration.",
         "Project folder must be absolute": "Choose a valid project folder.",
+        "Invalid workspace root": (
+            "Choose a project folder that exists and does not pass through a symbolic link or "
+            "junction."
+        ),
         "Project path contains a link": (
             "Choose a folder that does not include a symbolic link or junction."
         ),

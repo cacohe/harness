@@ -2,9 +2,7 @@ interface Window {
   harnessDesktop?: {
     copyText(text: string): Promise<boolean>;
     openSettings(): void;
-    chooseProject(): Promise<{ selection: { id: string; root: string; expiresAt: number } } | { cancelled: true }>;
-    authorizeProject(token: string, selectionId: string): Promise<{ project: { workspace_id: string; root: string } }>;
-    cancelProjectSelection(selectionId: string): Promise<{ cancelled: true }>;
+    chooseProject(token: string): Promise<{ project: { workspace_id: string; root: string } } | { cancelled: true }>;
     removeProject(token: string, workspaceId: string): Promise<{ removed: string } | { cancelled: true }>;
     reconnect(): void;
     getPanelCollapsed(panel: "sessions" | "context"): boolean;
