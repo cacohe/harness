@@ -9,7 +9,7 @@ on:
 jobs:
   windows-capabilities:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
     steps:
@@ -35,6 +35,21 @@ jobs:
           tests/unit/service/test_control_store.py
           tests/integration/test_optional_capabilities.py
           tests/integration/test_shared_config_entrypoints.py
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+
+      - name: Install frontend
+        run: npm --prefix desktop/ui ci
+
+      - name: Install browser for desktop layout tests
+        run: npm --prefix desktop/ui exec -- playwright install chromium --only-shell
+
+      - name: Test desktop scrolling in Chromium
+        run: npm --prefix desktop/ui run test:browser
 
   quality:
     runs-on: ubuntu-latest

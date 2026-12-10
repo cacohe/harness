@@ -1,5 +1,6 @@
 interface Window {
   harnessDesktop?: {
+    copyText(text: string): Promise<boolean>;
     openSettings(): void;
     chooseProject(token: string): Promise<{ project: { workspace_id: string; root: string } } | { cancelled: true }>;
     removeProject(token: string, workspaceId: string): Promise<{ removed: string } | { cancelled: true }>;

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("harnessDesktop", {
+  copyText: (text) => ipcRenderer.invoke("harness:copy-text", text),
   reconnect: () => ipcRenderer.send("harness:reconnect"),
   openSettings: () => ipcRenderer.send("harness:settings"),
   chooseProject: (token) => ipcRenderer.invoke("harness:choose-project", token),

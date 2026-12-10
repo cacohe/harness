@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, session } = require("electron");
 const { join } = require("node:path");
 const { uiPreferences } = require("./preferences.cjs");
 const { readFileSync } = require("node:fs");
@@ -52,6 +52,15 @@ async function openWindow() {
   ipcMain.handle("harness:remove-project", async (event, token, workspaceId) => {
     if (!fromWorkbench(event) || typeof token !== "string" || token.length > 256) throw new Error("Unauthorized project request");
     return projects.removeProject(token, workspaceId);
+  });
+  ipcMain.handle("harness:copy-text", (event, text) => {
+    if (!fromWorkbench(event) || typeof text !== "string") return false;
+    try {
+      clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
   });
   ipcMain.on("harness:read-panel", (event, panel) => {
     event.returnValue = !!fromWorkbench(event) && typeof panel === "string" && ui.getPanel(panel);
