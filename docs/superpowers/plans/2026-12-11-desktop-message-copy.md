@@ -23,9 +23,9 @@
 
 ## Task 3: Verify and deliver
 
-- [ ] Run full UI tests, lint, typecheck, build, and browser checks as applicable.
-- [ ] Update tracked `src/desktop/ui_dist` from the build and compare it to `desktop/ui/dist`.
-- [ ] Review the whole branch, commit, push, and create a PR.
+- [x] Run full UI tests, lint, typecheck, build, and browser checks as applicable.
+- [x] Update tracked `src/desktop/ui_dist` from the build and compare it to `desktop/ui/dist`.
+- [x] Review the whole branch, commit, push, and create a PR.
 
 ## Review focus
 
