@@ -9,14 +9,46 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - name: Verify Python
+        run: |
+          uv sync --locked
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked mypy src
+          uv run --locked python -m pytest -q
+      - name: Verify desktop
+        run: |
+          node --test desktop/*.test.cjs
+          npm --prefix desktop/ui ci
+          npm --prefix desktop/ui test -- --run
+          npm --prefix desktop/ui run typecheck
+          npm --prefix desktop/ui run lint
+          npm --prefix desktop/ui run build
+          diff -r desktop/ui/dist src/desktop/ui_dist
+
   build:
+    needs: verify
     runs-on: windows-2022
     timeout-minutes: 90
     environment: windows-release
-    env:
-      WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
-      WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
-      WINDOWS_CODESIGN_THUMBPRINT: ${{ vars.WINDOWS_CODESIGN_THUMBPRINT }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,11 +72,20 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             desktop/ui/package-lock.json
-      - name: Build and verify signed installer
+      - name: Prepare unsigned payload
         shell: pwsh
-        run: ./scripts/build-windows-desktop.ps1 -ReleaseTag $env:GITHUB_REF_NAME
+        run: ./scripts/build-windows-desktop.ps1 -PrepareOnly
+      - name: Sign and package installer
+        shell: pwsh
+        env:
+          WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+          WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
+          WINDOWS_CODESIGN_THUMBPRINT: ${{ vars.WINDOWS_CODESIGN_THUMBPRINT }}
+        run: ./scripts/build-windows-desktop.ps1 -PackageSigned -ReleaseTag $env:GITHUB_REF_NAME
       - name: Install and smoke-check signed installer
         shell: pwsh
+        env:
+          WINDOWS_CODESIGN_THUMBPRINT: ${{ vars.WINDOWS_CODESIGN_THUMBPRINT }}
         run: ./scripts/test-windows-installer.ps1 -ExpectedThumbprint $env:WINDOWS_CODESIGN_THUMBPRINT
       - uses: actions/upload-artifact@v4
         with:
@@ -76,6 +117,7 @@ jobs:
           installers=(release/Harness-Setup-*-x64.exe)
           test "${#installers[@]}" -eq 1
           test -s release/SHA256SUMS.txt
+          (cd release && sha256sum -c SHA256SUMS.txt)
           options=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
           if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then options+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" "${installers[0]}" release/SHA256SUMS.txt "${options[@]}"
