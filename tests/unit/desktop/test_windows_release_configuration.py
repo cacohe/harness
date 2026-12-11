@@ -12,6 +12,6 @@ def test_packaged_backend_includes_tokenizer_plugins_without_proxy_or_test_modul
 
 
 def test_installer_smoke_check_allows_slow_windows_security_scanning():
-    workflow = (ROOT / ".github" / "workflows" / "windows-desktop.yml").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "test-windows-installer.ps1").read_text(encoding="utf-8")
 
-    assert "WaitForExit(600000)" in workflow
+    assert "WaitForExit(600000)" in script
