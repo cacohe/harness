@@ -1,0 +1,81 @@
+name: Windows desktop release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    environment: windows-release
+    env:
+      WINDOWS_CODESIGN_PFX_BASE64: ${{ secrets.WINDOWS_CODESIGN_PFX_BASE64 }}
+      WINDOWS_CODESIGN_PASSWORD: ${{ secrets.WINDOWS_CODESIGN_PASSWORD }}
+      WINDOWS_CODESIGN_THUMBPRINT: ${{ vars.WINDOWS_CODESIGN_THUMBPRINT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require a main branch release commit
+        shell: pwsh
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main.' }
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.22.3"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            desktop/ui/package-lock.json
+      - name: Build and verify signed installer
+        shell: pwsh
+        run: ./scripts/build-windows-desktop.ps1 -ReleaseTag $env:GITHUB_REF_NAME
+      - name: Install and smoke-check signed installer
+        shell: pwsh
+        run: ./scripts/test-windows-installer.ps1 -ExpectedThumbprint $env:WINDOWS_CODESIGN_THUMBPRINT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: harness-windows-x64-release
+          path: |
+            desktop/release/installer/Harness-Setup-*-x64.exe
+            desktop/release/installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: windows-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: harness-windows-x64-release
+          path: release
+      - name: Publish signed GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(release/Harness-Setup-*-x64.exe)
+          test "${#installers[@]}" -eq 1
+          test -s release/SHA256SUMS.txt
+          options=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
+          if [[ "$GITHUB_REF_NAME" == *-beta.* ]]; then options+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${installers[0]}" release/SHA256SUMS.txt "${options[@]}"

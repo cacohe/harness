@@ -18,6 +18,14 @@ Close Harness before running a newer installer. The installer replaces applicati
 
 There is no automatic update, signing, or public download channel in this preview. OpenAI, Anthropic, and DeepSeek are the explicitly supported providers. Other LiteLLM providers are not accepted by the model settings interface until they receive provider-specific validation and regression coverage.
 
+## Signed release preparation
+
+The repository contains a separate `windows-release.yml` workflow for a future signed GitHub Release. It does not turn an Actions preview artifact into a supported release. A release requires a protected `windows-release` GitHub Environment with `WINDOWS_CODESIGN_PFX_BASE64` and `WINDOWS_CODESIGN_PASSWORD` secrets, plus a `WINDOWS_CODESIGN_THUMBPRINT` environment variable. The PFX must contain the project's trusted code-signing certificate. Restrict who can approve that environment and who can create `v*` tags.
+
+The release tag must point to a commit on `main`. Stable tags use `vX.Y.Z`; beta tags use `vX.Y.Z-beta.N`. The tag must match `pyproject.toml`, `desktop/package.json`, and `desktop/ui/package.json` (`0.2.0b1` is the Python spelling of `v0.2.0-beta.1`). The release build signs the frozen backend before Electron packages it, asks electron-builder to sign the application and NSIS installer, and verifies all three signatures before uploading. Missing credentials or a wrong certificate fail the workflow. The signed installer undergoes the same install and frozen-backend smoke test as the preview artifact. The publication job creates a GitHub Release only after that test passes.
+
+Before creating the first public release, complete the clean-machine test below, document the signing identity, and verify the certificate trust chain on Windows 10 and 11. Publishing an installer does not itself establish a data migration path or automatic updates; keep new database schemas out of a release until those are implemented and tested.
+
 ## Developer build
 
 From a Windows x64 checkout with Python 3.11, uv, and Node.js 24.22.3 installed, run:
