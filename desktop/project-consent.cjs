@@ -94,8 +94,8 @@ function createProjectConsent({
       consent.once("closed", () => finish(false));
       consent.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
-        if (url === "harness-consent:approve") finish(true);
-        if (url === "harness-consent:cancel") finish(false);
+        if (url === "harness-consent:approve" || url === "harness-consent:approve?") finish(true);
+        if (url === "harness-consent:cancel" || url === "harness-consent:cancel?") finish(false);
       });
       timer = setTimer(() => finish(false), timeoutMs);
       timer.unref?.();
