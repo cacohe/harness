@@ -27,7 +27,17 @@ it("adds and removes projects inside the workbench without opening settings", as
   expect(window.harnessDesktop?.openSettings).not.toHaveBeenCalled();
 });
 
-it("keeps the list unchanged when the native folder picker is cancelled", async () => {
+it("shows a safe project error without Electron remote invocation text", async () => {
+  vi.mocked(window.harnessDesktop!.chooseProject).mockRejectedValue(new Error(
+    "Error invoking remote method 'harness:choose-project': Error: Choose a specific project folder.",
+  ));
+  render(<ProjectsPanel open onClose={vi.fn()} token="desktop-token" workspaces={[]} onChanged={vi.fn()} onNewSession={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add project…" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a specific project folder.");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("Error invoking remote method");
+});
+
+it("keeps the list unchanged when folder selection or app consent is cancelled", async () => {
   const onChanged = vi.fn();
   vi.mocked(window.harnessDesktop!.chooseProject).mockResolvedValue({ cancelled: true });
   render(<ProjectsPanel open onClose={vi.fn()} token="desktop-token" workspaces={[]} onChanged={onChanged} onNewSession={vi.fn()} />);

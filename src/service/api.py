@@ -113,6 +113,30 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status, headers=headers)
 
 
+def _project_error(error: ValueError) -> JSONResponse:
+    messages = {
+        "Live projects are unavailable": "Projects cannot be changed in this configuration.",
+        "Project folder must be absolute": "Choose a valid project folder.",
+        "Invalid workspace root": (
+            "Choose a project folder that exists and does not pass through a symbolic link or "
+            "junction."
+        ),
+        "Project path contains a link": (
+            "Choose a folder that does not include a symbolic link or junction."
+        ),
+        "Project contains service data": (
+            "Choose a specific project folder. This folder contains Harness service data and "
+            "cannot be added."
+        ),
+        "Project path is too long": "Choose a project folder with a shorter path.",
+    }
+    return _error(
+        400,
+        "invalid_project",
+        messages.get(str(error), "The selected folder could not be added."),
+    )
+
+
 async def _body(request: Request, limit: int) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length is not None and content_length.isascii() and content_length.isdecimal():
@@ -255,9 +279,12 @@ def create_app(
             data = _ProjectAdd.model_validate_json(
                 await _body(request, min(max_request_bytes, 8192))
             )
-            if len(data.root.encode("utf-8")) > 4096:
-                raise ValueError("Project path is too long")
-            workspace = await service.add_project(Path(data.root))
+            try:
+                if len(data.root.encode("utf-8")) > 4096:
+                    raise ValueError("Project path is too long")
+                workspace = await service.add_project(Path(data.root))
+            except ValueError as error:
+                return _project_error(error)
             return JSONResponse(
                 {"workspace_id": workspace.workspace_id, "root": str(workspace.root)}
             )

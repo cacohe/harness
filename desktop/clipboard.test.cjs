@@ -40,6 +40,7 @@ async function desktopMain(writeText) {
       if (name === "./notification.cjs") return { notificationBody: () => null };
       if (name === "./launch-request.cjs") return { parseLaunchRequest: (address) => ({ url: new URL(address), nativeSecret: "test-secret" }) };
       if (name === "./project-control.cjs") return { createProjectControl: () => ({ chooseProject: async () => ({}), removeProject: async () => ({}) }) };
+      if (name === "./project-consent.cjs") return { createProjectConsent: () => async () => false };
       throw new Error(`Unexpected require: ${name}`);
     },
     URL,
@@ -69,6 +70,13 @@ test("desktop clipboard IPC returns failure when the OS write fails", async () =
   const copy = handlers.get("harness:copy-text");
   assert.equal(typeof copy, "function");
   assert.equal(await copy({ sender: webContents, senderFrame: webContents.mainFrame }, "message"), false);
+});
+
+test("workbench renderer has no IPC channel that can authorize a project folder", async () => {
+  const { handlers } = await desktopMain(() => {});
+  assert.equal(handlers.has("harness:choose-project"), true);
+  assert.equal(handlers.has("harness:authorize-project"), false);
+  assert.equal(handlers.has("harness:cancel-project-selection"), false);
 });
 
 test("preload exposes an asynchronous copy action to the renderer", async () => {

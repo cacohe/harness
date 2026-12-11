@@ -6,6 +6,13 @@ function projectName(root: string) {
   return root.split(/[\\/]/).filter(Boolean).at(-1) || root;
 }
 
+function projectError(cause: unknown, fallback: string) {
+  if (!(cause instanceof Error)) return fallback;
+  return cause.message
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "")
+    .replace(/^Error:\s*/, "") || fallback;
+}
+
 export function ProjectsPanel({ open, onClose, token, workspaces, onChanged, onNewSession }: {
   open: boolean;
   onClose: () => void;
@@ -28,7 +35,7 @@ export function ProjectsPanel({ open, onClose, token, workspaces, onChanged, onN
       const result = await window.harnessDesktop?.chooseProject(token);
       if (result && "project" in result) onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Project could not be added.");
+      setError(projectError(cause, "Project could not be added."));
     } finally { setBusy(false); }
   }
 
@@ -38,7 +45,7 @@ export function ProjectsPanel({ open, onClose, token, workspaces, onChanged, onN
       const result = await window.harnessDesktop?.removeProject(token, workspaceId);
       if (result && "removed" in result) onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Project could not be removed.");
+      setError(projectError(cause, "Project could not be removed."));
     } finally { setBusy(false); }
   }
 

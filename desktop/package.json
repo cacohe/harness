@@ -21,6 +21,7 @@
       "notification.cjs",
       "launch-request.cjs",
       "project-control.cjs",
+      "project-consent.cjs",
       "package.json"
     ],
     "directories": {

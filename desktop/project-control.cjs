@@ -1,4 +1,11 @@
-function createProjectControl({ dialog, window, origin, nativeSecret, fetcher = fetch }) {
+function createProjectControl({
+  dialog,
+  confirmProjectFolder,
+  window,
+  origin,
+  nativeSecret,
+  fetcher = fetch,
+}) {
   async function request(token, method, path, body) {
     const response = await fetcher(`${origin}${path}`, {
       method,
@@ -27,12 +34,8 @@ function createProjectControl({ dialog, window, origin, nativeSecret, fetcher = 
     });
     if (chosen.canceled || chosen.filePaths.length !== 1) return { cancelled: true };
     const root = chosen.filePaths[0];
-    const consent = await dialog.showMessageBox(window, {
-      type: "question", message: "Authorize project folder?",
-      detail: `Allow Harness tools to read and request changes to files in this folder?\n\n${root}`,
-      buttons: ["Cancel", "Authorize"], defaultId: 0, cancelId: 0,
-    });
-    if (consent.response !== 1) return { cancelled: true };
+    if (window.isDestroyed?.()) return { cancelled: true };
+    if (!await confirmProjectFolder(root)) return { cancelled: true };
     return { project: await request(token, "POST", "/v1/projects", { root }) };
   }
 
