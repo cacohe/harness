@@ -18,6 +18,24 @@ function renderConversation() {
 
 afterEach(() => {
   delete window.harnessDesktop;
+  vi.useRealTimers();
+});
+
+it("places icon-only copy actions beside the user bubble and below the assistant response", () => {
+  renderConversation();
+  const [user, harness] = screen.getAllByRole("article");
+  const userAction = within(user).getByRole("button", { name: "Copy user message" });
+  const harnessAction = within(harness).getByRole("button", { name: "Copy Harness message" });
+
+  expect(userAction).toHaveAttribute("title", "Copy message");
+  expect(harnessAction).toHaveAttribute("title", "Copy message");
+  expect(userAction).not.toHaveTextContent("Copy");
+  expect(harnessAction).not.toHaveTextContent("Copy");
+  expect(userAction.querySelector("svg")).toBeInTheDocument();
+  expect(harnessAction.querySelector("svg")).toBeInTheDocument();
+  expect(userAction.parentElement).toHaveClass("interaction__actions--user");
+  expect(harnessAction.parentElement).toHaveClass("interaction__actions--assistant");
+  expect(harnessAction.parentElement?.previousElementSibling).toHaveTextContent("Answer with details");
 });
 
 it("copies the complete user and Harness messages through the desktop clipboard", async () => {
@@ -35,6 +53,8 @@ it("copies the complete user and Harness messages through the desktop clipboard"
   await waitFor(() => expect(copied).toEqual(["  First line\nSecond line  ", "Answer\nwith details"]));
   expect(await within(user).findByRole("status")).toHaveTextContent("Copied to clipboard");
   expect(await within(harness).findByRole("status")).toHaveTextContent("Copied to clipboard");
+  expect(within(user).getByRole("button", { name: "Copy user message" })).toHaveAttribute("data-copy-state", "copied");
+  expect(within(harness).getByRole("button", { name: "Copy Harness message" })).toHaveAttribute("data-copy-state", "copied");
   expect(within(user).getByText(/First line/)).toHaveTextContent("First line Second line");
 });
 
@@ -51,7 +71,25 @@ it.each([
   fireEvent.click(within(user).getByRole("button", { name: "Copy user message" }));
 
   expect(await within(user).findByRole("alert")).toHaveTextContent("Could not copy message");
+  expect(within(user).getByRole("button", { name: "Copy user message" })).toHaveAttribute("data-copy-state", "failed");
   expect(within(user).getByText(/First line/)).toHaveTextContent("First line Second line");
+});
+
+it("restores the copy icon after the brief success state", async () => {
+  Object.defineProperty(window, "harnessDesktop", { configurable: true, value: { copyText: async () => true } });
+  vi.useFakeTimers();
+  renderConversation();
+  const [user] = screen.getAllByRole("article");
+  const button = within(user).getByRole("button", { name: "Copy user message" });
+  const announcement = within(user).getByRole("status");
+  expect(announcement).toBeEmptyDOMElement();
+
+  await act(async () => { fireEvent.click(button); });
+  expect(button).toHaveAttribute("data-copy-state", "copied");
+  expect(within(user).getByRole("status")).toBe(announcement);
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  expect(button).toHaveAttribute("data-copy-state", "idle");
+  expect(announcement).toBeEmptyDOMElement();
 });
 
 it("announces each repeated copy attempt and result", async () => {
