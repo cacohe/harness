@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -75,6 +76,24 @@ def _positive(value: str) -> int:
     return count
 
 
+def _publish_port(port_file: Path, port: int) -> None:
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="ascii",
+            dir=port_file.parent,
+            prefix=f".{port_file.name}.",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(str(port))
+        temporary_path.replace(port_file)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port-file", required=True, type=Path)
@@ -88,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     with HTTPServer(("127.0.0.1", 0), _handler(expected_key, state)) as server:
         # The installer may take up to 10 minutes between the two smoke requests.
         server.timeout = 660
-        args.port_file.write_text(str(server.server_port), encoding="ascii")
+        _publish_port(args.port_file, server.server_port)
         for _ in range(args.requests):
             server.handle_request()
     if state != {"handled": args.requests, "failures": 0}:
