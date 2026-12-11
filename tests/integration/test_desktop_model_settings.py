@@ -47,6 +47,48 @@ def test_credentials_scoped_and_environment_fallback(tmp_path, monkeypatch, vaul
     assert not vault and settings.resolve(local).key is None
 
 
+def test_canonical_custom_endpoint_probe_requires_explicit_credential(tmp_path, monkeypatch):
+    from src.service.config import load_service_config
+    from src.service.model_settings import CanonicalModelSettings
+
+    source = tmp_path / "config.toml"
+    source.write_text('schema_version = 1\n[model]\nname = "openai/gpt-4o-mini"\n')
+    monkeypatch.setenv("OPENAI_API_KEY", "cloud-key")
+
+    async def scenario():
+        config = load_service_config(source)
+        settings = CanonicalModelSettings(source, binding_db=config.paths.control_db)
+        service = await create_local_service(config, model_settings=settings)
+        token = MemoryTokenStore().load_or_create(config.profile_id)
+        app = create_app(
+            service,
+            LocalAuthenticator(token, port=config.port),
+            max_request_bytes=config.max_request_bytes,
+            max_list_items=config.max_list_items,
+            model_settings=settings,
+        )
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                response = await client.post(
+                    "/v1/model-settings/test",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={
+                        "model": "openai/gpt-4o-mini",
+                        "api_base": "http://127.0.0.1:1/v1",
+                        "api_key": "",
+                        "revision": settings.view()["revision"],
+                    },
+                )
+                assert response.status_code == 400
+                assert "custom endpoint" in response.json()["error"]["message"].lower()
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_deepseek_endpoint_uses_its_environment_key(tmp_path, monkeypatch, vault):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-env-key")
     settings = DesktopModelSettings(tmp_path / "prefs.json", "deepseek/deepseek-chat")

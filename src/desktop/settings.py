@@ -130,6 +130,8 @@ class SettingsRepairNeeded(RuntimeError):
 
 
 def missing_key_notice(settings: DesktopSettings) -> str | None:
+    if settings.api_base and not settings.api_key:
+        return "Enter an explicit API key for this custom endpoint to repair its configuration."
     provider, _, _ = settings.model.partition("/")
     variable = {
         "openai": "OPENAI_API_KEY",
