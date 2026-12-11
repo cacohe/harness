@@ -188,6 +188,11 @@ class DesktopModelSettings:
             endpoint, None, "Credential store unavailable" if unavailable else "No saved key"
         )
 
+    def resolve_candidate(
+        self, endpoint: Endpoint, key: str = "", remove: bool = False
+    ) -> ResolvedModel:
+        return self.resolve(endpoint, key, remove)
+
     def active_preferences(self) -> tuple[ResolvedModel, str]:
         endpoint, source = self.current()
         if source == "Project configuration":
@@ -463,6 +468,16 @@ class CanonicalModelSettings(DesktopModelSettings):
             credential_ref=reference,
         )
 
+    def resolve_candidate(
+        self, endpoint: Endpoint, key: str = "", remove: bool = False
+    ) -> ResolvedModel:
+        resolved = self.resolve(endpoint, key, remove)
+        if endpoint.api_base and not resolved.key:
+            raise SettingsError(
+                "Enter an explicit API key for this custom endpoint. For a keyless local provider, enter 'local'."
+            )
+        return resolved
+
     def _bound_model(self, run_id: str) -> ResolvedModel | None:
         if self._binding_db is None:
             return None
@@ -565,6 +580,7 @@ class CanonicalModelSettings(DesktopModelSettings):
 
         if expected_revision is None:
             raise SettingsError("Reload model settings before saving.")
+        self.resolve_candidate(endpoint, key, remove)
         snapshot = read_configuration(self.path)
         current = Endpoint(snapshot.config.model, snapshot.config.api_base or "")
         reference = (

@@ -337,7 +337,7 @@ def create_app(
         @routes.post("/model-settings/test")
         async def test_model_settings(request: Request) -> Response:
             args = await candidate(request)
-            resolved = await asyncio.to_thread(settings.resolve, *args[:3])
+            resolved = await asyncio.to_thread(settings.resolve_candidate, *args[:3])
             try:
                 await resolved.gateway(32).complete(
                     ModelRequest((ModelMessage(ModelRole.USER, "Reply OK."),))

@@ -337,7 +337,7 @@ def test_run_recovers_original_model_route_after_settings_change(
         async with first.operation():
             first.pin("run-original")
         revision = first.view()["revision"]
-        first.save(Endpoint.parse("openai/new", "https://new.example/v1"), "", False, revision)
+        first.save(Endpoint.parse("openai/new", ""), "", False, revision)
 
         reopened = CanonicalModelSettings(source, binding_db=tmp_path / "control.db")
         async with reopened.operation("run-original"):
@@ -406,3 +406,23 @@ def test_saved_key_is_referenced_in_toml_and_scoped_to_route(tmp_path, monkeypat
     assert "private" not in source.read_text()
     assert load_service_config(source).credential_ref.startswith("keyring:")
     assert settings.active_preferences()[0].key == "private"
+
+
+def test_custom_endpoint_cannot_be_saved_without_explicit_credential(tmp_path, monkeypatch):
+    from src.service.model_settings import CanonicalModelSettings, Endpoint, SettingsError
+
+    source = tmp_path / "config.toml"
+    source.write_text('schema_version = 1\n[model]\nname = "openai/gpt-4o-mini"\n')
+    monkeypatch.setenv("OPENAI_API_KEY", "cloud-key")
+    settings = CanonicalModelSettings(source)
+    before = source.read_bytes()
+
+    with pytest.raises(SettingsError, match="custom endpoint"):
+        settings.save(
+            Endpoint.parse("openai/gpt-4o-mini", "http://127.0.0.1:8767/v1"),
+            "",
+            False,
+            settings.view()["revision"],
+        )
+
+    assert source.read_bytes() == before

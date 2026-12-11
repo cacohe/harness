@@ -262,6 +262,23 @@ def test_startup_prompts_for_missing_openai_key_and_respects_environment(tmp_pat
     assert calls == ["run"]
 
 
+def test_custom_endpoint_without_credential_prompts_repair_even_with_cloud_key(
+    tmp_path, monkeypatch
+):
+    from src.desktop.settings import load_settings, missing_key_notice
+
+    source = tmp_path / "config.toml"
+    source.write_text(
+        'schema_version = 1\n[model]\nname = "openai/gpt-4o-mini"\n'
+        'api_base = "http://127.0.0.1:8767/v1"\n'
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "cloud-key")
+
+    settings = load_settings(load_service_config(source))
+    assert settings.api_key is None
+    assert "custom endpoint" in missing_key_notice(settings).lower()
+
+
 def test_malformed_port_is_redacted_and_unavailable_folder_has_actionable_error(tmp_path):
     from src.desktop.settings import DesktopSettings
 
