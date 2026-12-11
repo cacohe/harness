@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TimelineInteraction } from "../api/types";
 import type { TimelineController } from "../sessions/useTimeline";
 import type { CurrentRunController } from "../runs/useCurrentRun";
@@ -104,6 +104,11 @@ export function ConversationPane({ timeline, currentRun, message, draftRevision,
 function Interaction({ interaction }: { interaction: TimelineInteraction }) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle");
   const copyRequestId = useRef(0);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    copyRequestId.current += 1;
+    if (resetTimer.current !== null) clearTimeout(resetTimer.current);
+  }, []);
   if (interaction.kind === "tool_batch") {
     return <ToolBatch interaction={interaction} />;
   }
@@ -112,27 +117,39 @@ function Interaction({ interaction }: { interaction: TimelineInteraction }) {
 
   async function copyMessage() {
     const requestId = ++copyRequestId.current;
+    if (resetTimer.current !== null) clearTimeout(resetTimer.current);
     setCopyStatus("copying");
+    let copied: boolean;
     try {
-      const copied = await window.harnessDesktop?.copyText(text);
-      if (requestId === copyRequestId.current) setCopyStatus(copied ? "copied" : "failed");
+      copied = await window.harnessDesktop?.copyText(text) ?? false;
     } catch {
-      if (requestId === copyRequestId.current) setCopyStatus("failed");
+      copied = false;
     }
+    if (requestId !== copyRequestId.current) return;
+    setCopyStatus(copied ? "copied" : "failed");
+    resetTimer.current = setTimeout(() => {
+      if (requestId === copyRequestId.current) setCopyStatus("idle");
+      resetTimer.current = null;
+    }, 2000);
   }
 
   return (
     <article className={`interaction interaction--${interaction.kind}`}>
-      <div className="interaction__header">
-        <p className="interaction__role">{interaction.kind === "user_message" ? "You" : "Harness"}</p>
-        <button type="button" className="interaction__copy" aria-label={`Copy ${role} message`} onClick={() => void copyMessage()}>Copy</button>
+      <p className="interaction__role">{interaction.kind === "user_message" ? "You" : "Harness"}</p>
+      <p className="interaction__body">{text}</p>
+      <div className={`interaction__actions interaction__actions--${interaction.kind === "user_message" ? "user" : "assistant"}`}>
+        <button type="button" className="interaction__copy" aria-label={`Copy ${role} message`} title={copyStatus === "copied" ? "Copied" : "Copy message"} data-copy-state={copyStatus} onClick={() => void copyMessage()}>
+          {copyStatus === "copied" ? (
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 10 4 4 8-8" /></svg>
+          ) : (
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><rect x="7" y="6" width="9" height="11" rx="1.5" /><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3h-6A1.5 1.5 0 0 0 4 4.5v8A1.5 1.5 0 0 0 5.5 14H7" /></svg>
+          )}
+        </button>
+        <span role="status" className="interaction__copy-announcement">
+          {copyStatus === "copying" ? "Copying message" : copyStatus === "copied" ? "Copied to clipboard" : ""}
+        </span>
+        {copyStatus === "failed" ? <span role="alert" className="interaction__copy-announcement interaction__copy-announcement--error">Could not copy message</span> : null}
       </div>
-      <p>{interaction.text}</p>
-      {copyStatus !== "idle" ? (
-        <p role={copyStatus === "failed" ? "alert" : "status"} className="interaction__copy-status">
-          {copyStatus === "copying" ? "Copying message" : copyStatus === "copied" ? "Copied to clipboard" : "Could not copy message"}
-        </p>
-      ) : null}
     </article>
   );
 }
